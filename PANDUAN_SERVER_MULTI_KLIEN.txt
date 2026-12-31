@@ -1,0 +1,46 @@
+PANDUAN INSTALASI KOMPUTER INDUK / SERVER MULTI-KLIEN (KOMPUTER & HP)
+==========================================================================
+
+Arsitektur:
+- 1 Komputer Induk (Server) menyimpan 1 database SQLite terpusat (mode WAL + busy_timeout)
+  dan melayani seluruh permintaan melalui jaringan Wi-Fi / kabel LAN sekolah.
+- Banyak Klien (Laptop Bendahara, Komputer Tata Usaha, HP Kepala Madrasah / Operator)
+  cukup membuka web browser (Chrome / Edge / Safari) tanpa perlu instal apa pun di klien!
+
+A. INSTALASI DI KOMPUTER INDUK (WINDOWS) — CUKUP 1 KALI
+1. Ekstrak seluruh isi file ZIP Bundle Server ini ke folder permanen di Komputer Induk
+   (contoh: D:\SERVER_SPJ_MIFTAHUL_ULUM\).
+   * Jika update di folder lama, pilih paket "Update Server Induk (Data Lama Aman)"
+     agar database lama (storage/) tidak tertimpa.
+2. Klik 2 kali file:
+   >>> INSTALL_SERVER_INDUK.bat <<<
+   Skrip otomatis melakukan:
+   - Memasang Node.js (jika belum ada) dan pustaka server
+   - Membuka Firewall Port 3000 agar HP & Laptop klien bisa masuk
+   - Membuat ikon Shortcut di Desktop Windows
+   - Opsi mengaktifkan Auto-Start saat Komputer Induk dinyalakan
+   - Langsung menyalakan Server Induk
+
+B. CARA AKSES DARI BANYAK KOMPUTER / LAPTOP / HP KLIEN
+1. Pastikan Komputer Induk dan seluruh HP/Laptop klien terhubung ke Wi-Fi / Router yang SAMA.
+2. Lihat alamat IP Server di layar hitam Server Induk, atau buka menu:
+   Pengaturan -> Akses Multi-Klien (Komputer / HP via Wi-Fi / LAN)
+   Contoh alamat: http://192.168.1.25:3000
+3. Di HP / Laptop klien, buka Chrome / Edge / Safari lalu:
+   - Ketik alamat http://192.168.x.x:3000, ATAU
+   - Pindai (scan) QR Code yang muncul di menu Pengaturan Komputer Induk!
+4. Login menggunakan akun masing-masing peran (Admin, Bendahara, Kepala Madrasah, Sekretaris)
+   dan pilih Tahun Ajaran yang diinginkan.
+
+C. JIKA KOMPUTER INDUK MENGGUNAKAN LINUX / UBUNTU SERVER
+   Jalankan di terminal:
+   chmod +x install_and_start_server.sh && ./install_and_start_server.sh
+
+D. TIPS PENTING JARINGAN & KEAMANAN
+- Atur IP Komputer Induk menjadi Static IP / DHCP Reservation di router Wi-Fi sekolah
+  supaya alamat IP Server tidak berubah-ubah setiap hari.
+- Lakukan Backup secara berkala melalui menu Backup dan Restore.
+- Jika HP belum bisa membuka alamat IP server:
+  1) Pastikan HP memakai Wi-Fi sekolah (bukan paket data seluler).
+  2) Pastikan profil jaringan Wi-Fi di Windows Komputer Induk diset ke "Private network"
+     dan Port 3000 diizinkan di Windows Defender Firewall.

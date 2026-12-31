@@ -1,0 +1,8 @@
+{
+  "name": "SIM YPS BHAKTI SURUHAN LOR V2",
+  "description": "Sistem Pengelolaan dan Pertanggungjawaban Dana BOS Madrasah Diniyah Miftahul Ulum Tahun Anggaran 2026 dan pengelolaan DATA SISWA DAN GURU/USTADZ \n28 Desember 2026",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

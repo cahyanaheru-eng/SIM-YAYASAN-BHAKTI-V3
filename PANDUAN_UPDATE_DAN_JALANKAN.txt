@@ -1,0 +1,19 @@
+PANDUAN UPDATE & MENJALANKAN APLIKASI VERSI TERBARU (WINDOWS)
+================================================================
+
+PENTING - KENAPA APLIKASI LAMA TIDAK BERUBAH JIKA MENJALANKAN FILE .EXE LAMA?
+File `SPJ_MIFTAHUL_ULUM.exe` adalah berkas biner terkompilasi versi 1.0 lama.
+Jika Anda hanya mengekstrak file update ke folder lama lalu tetap mengklik ikon
+`SPJ_MIFTAHUL_ULUM.exe`, Windows akan terus membuka aplikasi versi 1.0 lama
+(tanpa pilihan Tahun Ajaran di menu login, tanpa ARKAS 2026, SK, Kop Surat, dll).
+
+LANGKAH MENJALANKAN VERSI TERBARU LENGKAP (DATA LAMA TETAP AMAN):
+1. Ekstrak seluruh isi file ZIP update ini ke folder aplikasi Anda
+   (Timpa / "Replace all files" saat diminta Windows — folder database `storage/` tidak tertimpa jika memakai paket Update Data Lama Aman).
+2. Pastikan Node.js LTS sudah terpasang di Windows (unduh gratis di https://nodejs.org jika belum ada).
+3. Klik 2 kali file:
+   >>> JALANKAN_APLIKASI_TERBARU.bat <<<
+   (File ini otomatis mencari database lama Anda, menyalakan server versi terbaru, dan membuka jendela aplikasi desktop terbaru lengkap dengan Pilihan Tahun Ajaran saat Login).
+4. (Opsional) Klik 2 kali `BUAT_SHORTCUT_DESKTOP.vbs` untuk membuat ikon baru
+   di Desktop Windows bernama "SPJ BOS Miftahul Ulum (Terbaru)" agar tidak
+   keliru membuka ikon `.EXE` lama.
