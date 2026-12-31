@@ -1120,6 +1120,43 @@ function getTahunFromReq(req) {
   }
   return getDefaultTahun();
 }
+function isTahunAnggaranLocked(db, tahun) {
+  try {
+    const row = db.prepare("SELECT status FROM tahun_anggaran WHERE tahun = ? LIMIT 1").get(Number(tahun));
+    const st = String(row?.status || "").toUpperCase();
+    return st === "TUTUP" || st === "TERKUNCI";
+  } catch {
+    return false;
+  }
+}
+function assertTahunAnggaranUnlocked(db, tahun, res, actionLabel = "perubahan data keuangan") {
+  if (isTahunAnggaranLocked(db, tahun)) {
+    res.status(409).json({
+      error: `Tahun anggaran ${tahun} sudah dikunci/ditutup sehingga ${actionLabel} tidak dapat dilakukan. Hubungi Super Admin Yayasan bila perlu membuka kunci tahun anggaran.`,
+      code: "TAHUN_TERKUNCI"
+    });
+    return false;
+  }
+  return true;
+}
+function logPrintEvent(db, entry) {
+  try {
+    db.prepare(
+      `INSERT INTO print_log (jenjang_id, tahun, tahap, jenis_laporan, format, nama_file, dicetak_oleh, dicetak_oleh_nama)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      Number(entry.jenjangId || 1),
+      Number(entry.tahun || 2026),
+      String(entry.tahap || "TAHUNAN"),
+      String(entry.jenisLaporan || "LAPORAN_SPJ"),
+      String(entry.format || "PDF").toUpperCase(),
+      String(entry.namaFile || ""),
+      entry.actorId ?? null,
+      String(entry.actorNama || "")
+    );
+  } catch {
+  }
+}
 function ensureExtendedTables(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS ustadz (
@@ -3758,6 +3795,12 @@ function ensureMultiLembagaSchemaAndSeed(db) {
   if (!refreshedUserCols.has("token_version")) {
     db.exec("ALTER TABLE pengguna ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1");
   }
+  if (!refreshedUserCols.has("must_change_password")) {
+    db.exec("ALTER TABLE pengguna ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0");
+  }
+  if (!refreshedUserCols.has("password_changed_at")) {
+    db.exec("ALTER TABLE pengguna ADD COLUMN password_changed_at TEXT");
+  }
   db.exec(`
     CREATE TABLE IF NOT EXISTS revoked_tokens (
       jti TEXT PRIMARY KEY,
@@ -3765,6 +3808,20 @@ function ensureMultiLembagaSchemaAndSeed(db) {
       revoked_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
     );
     CREATE INDEX IF NOT EXISTS idx_revoked_tokens_exp ON revoked_tokens(expires_at);
+
+    CREATE TABLE IF NOT EXISTS print_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      jenjang_id INTEGER NOT NULL DEFAULT 1 REFERENCES jenjang(id),
+      tahun INTEGER NOT NULL DEFAULT 2026,
+      tahap TEXT NOT NULL DEFAULT 'TAHUNAN',
+      jenis_laporan TEXT NOT NULL,
+      format TEXT NOT NULL DEFAULT 'PDF',
+      nama_file TEXT DEFAULT '',
+      dicetak_oleh INTEGER REFERENCES pengguna(id) ON DELETE SET NULL,
+      dicetak_oleh_nama TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_print_log_unit_year ON print_log(jenjang_id, tahun, created_at);
   `);
   const trxCols = new Set(
     db.prepare("PRAGMA table_info(transaksi)").all().map((c) => c.name)
@@ -4054,6 +4111,11 @@ function ensureCentralPeopleRegistrySchema(db) {
       name: "idx_uniq_siswa_unit_tahun_nisn",
       checkSql: `SELECT jenjang_id, tahun, nisn, COUNT(*) AS c FROM siswa WHERE LENGTH(TRIM(COALESCE(nisn, ''))) >= 8 GROUP BY jenjang_id, tahun, nisn HAVING c > 1 LIMIT 1`,
       createSql: `CREATE UNIQUE INDEX IF NOT EXISTS idx_uniq_siswa_unit_tahun_nisn ON siswa(jenjang_id, tahun, nisn) WHERE LENGTH(TRIM(COALESCE(nisn, ''))) >= 8`
+    },
+    {
+      name: "idx_uniq_orang_induk_nik",
+      checkSql: `SELECT TRIM(nik) AS n, COUNT(*) AS c FROM orang_induk WHERE LENGTH(TRIM(COALESCE(nik, ''))) >= 10 GROUP BY TRIM(nik) HAVING c > 1 LIMIT 1`,
+      createSql: `CREATE UNIQUE INDEX IF NOT EXISTS idx_uniq_orang_induk_nik ON orang_induk(TRIM(nik)) WHERE LENGTH(TRIM(COALESCE(nik, ''))) >= 10`
     }
   ];
   for (const idx of safeUniqueIndexes) {
@@ -4983,6 +5045,12 @@ var ALL_USER_ROLES = [
   "KEPALA_MADRASAH",
   "SEKRETARIS"
 ];
+var HAS_ENV_SESSION_SECRET = Boolean((process.env.SESSION_SECRET || "").trim());
+if (!HAS_ENV_SESSION_SECRET && process.env.NODE_ENV === "production") {
+  console.warn(
+    "[security] SESSION_SECRET belum diatur di environment. Token sesi akan direset setiap server restart. Atur SESSION_SECRET permanen (minimal 32 karakter acak) di file .env."
+  );
+}
 var SESSION_SECRET = (process.env.SESSION_SECRET || "").trim() || crypto.randomBytes(32).toString("hex");
 var TOKEN_TTL_MS = 24 * 60 * 60 * 1e3;
 function base64UrlEncode(buf) {
@@ -5094,7 +5162,9 @@ function getAuthenticatedActor(req) {
     }
   }
   const user = db.prepare(
-    `SELECT id, nama, username, role, jenjang_id, allowed_jenjang_ids, COALESCE(token_version, 1) as token_version
+    `SELECT id, nama, username, role, jenjang_id, allowed_jenjang_ids,
+              COALESCE(token_version, 1) as token_version,
+              COALESCE(must_change_password, 0) as must_change_password
        FROM pengguna
        WHERE id = ? AND status = 'AKTIF'`
   ).get(payload.uid);
@@ -5110,13 +5180,21 @@ function getAuthenticatedActor(req) {
     username: user.username,
     role: user.role,
     jenjang_id: primaryJenjangId,
-    allowed_jenjang_ids: allowed
+    allowed_jenjang_ids: allowed,
+    must_change_password: Boolean(user.must_change_password)
   };
 }
-function requireAuth(req, res) {
+function requireAuth(req, res, options) {
   const actor = getAuthenticatedActor(req);
   if (!actor) {
     res.status(401).json({ error: "Sesi login tidak valid atau telah berakhir. Silakan masuk kembali." });
+    return null;
+  }
+  if (actor.must_change_password && !options?.allowPasswordChangeRequired) {
+    res.status(403).json({
+      error: "Demi keamanan, Anda wajib mengganti kata sandi terlebih dahulu sebelum menggunakan fitur ini.",
+      code: "PASSWORD_CHANGE_REQUIRED"
+    });
     return null;
   }
   return actor;
@@ -5185,7 +5263,18 @@ function assertRecordJenjang(actor, recordJenjangId, res) {
   }
   return true;
 }
+function isBlockedStoragePath(relPath) {
+  const normalized = String(relPath || "").replace(/\\/g, "/").replace(/^\/+/, "").toLowerCase();
+  if (!normalized || normalized.includes("\0") || normalized.split("/").includes("..")) return true;
+  if (normalized === "backups" || normalized.startsWith("backups/") || normalized.includes("/backups/")) return true;
+  if (/(^|\/)_tmp_/.test(normalized)) return true;
+  if (/\.(db|db-wal|db-shm|sqlite|sqlite3|zip|env|sh|bat|cmd|ps1|exe|dll|js|mjs|cjs|ts|html|htm|svg)$/i.test(normalized)) {
+    return true;
+  }
+  return false;
+}
 function canActorAccessStoragePath(db, actor, relPath) {
+  if (isBlockedStoragePath(relPath)) return false;
   if (actor.role === "SUPER_ADMIN_YAYASAN") return true;
   const normalized = relPath.replace(/\\/g, "/").replace(/^\/+/, "");
   const jIds = actor.allowed_jenjang_ids;
@@ -47231,6 +47320,22 @@ function sanitizeNomorFolder3(nomor) {
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: "10mb" }));
+  app.disable("x-powered-by");
+  app.use((req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    const origin = String(req.headers.origin || "").trim();
+    const allowedOrigins = (process.env.ALLOWED_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean);
+    if (origin && allowedOrigins.includes(origin)) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Jenjang-Id, X-Tahun-Anggaran, X-Semester");
+      res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+    }
+    if (req.method === "OPTIONS") return res.sendStatus(204);
+    next();
+  });
   const initDb = getDb();
   try {
     ensureAllSkUstadz(initDb);
@@ -47256,8 +47361,20 @@ async function startServer() {
     }
     const relRaw = decodedPath.replace(/^\/+/, "");
     if (!relRaw) return res.status(404).json({ error: "File tidak ditemukan." });
-    if (/\.(db|db-wal|db-shm|sqlite|sqlite3)$/i.test(relRaw)) {
-      return res.status(403).json({ error: "Akses langsung file database melalui /storage tidak diizinkan." });
+    if (isBlockedStoragePath(relRaw)) {
+      try {
+        logAudit(
+          getDb(),
+          actor.id,
+          "AKSES_DITOLAK",
+          "storage",
+          null,
+          `Akses file terlarang diblokir: ${relRaw.slice(0, 120)}`,
+          actor.jenjang_id
+        );
+      } catch {
+      }
+      return res.status(403).json({ error: "Akses langsung file sensitif, arsip backup, atau database melalui /storage tidak diizinkan." });
     }
     const storageRoot = path17.resolve(STORAGE_DIR);
     const resolved = path17.resolve(storageRoot, relRaw);
@@ -47268,10 +47385,41 @@ async function startServer() {
       return res.status(404).json({ error: "File tidak ditemukan." });
     }
     const relNormalized = path17.relative(storageRoot, resolved).replace(/\\/g, "/");
-    if (!canActorAccessStoragePath(getDb(), actor, relNormalized)) {
+    if (isBlockedStoragePath(relNormalized) || !canActorAccessStoragePath(getDb(), actor, relNormalized)) {
+      try {
+        logAudit(
+          getDb(),
+          actor.id,
+          "AKSES_DITOLAK",
+          "storage",
+          null,
+          `Akses file lintas lembaga ditolak: ${relNormalized.slice(0, 120)}`,
+          actor.jenjang_id
+        );
+      } catch {
+      }
       return res.status(403).json({ error: "Akses file lintas lembaga ditolak." });
     }
+    const ext = path17.extname(resolved).toLowerCase();
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    if (![".png", ".jpg", ".jpeg", ".webp", ".pdf"].includes(ext)) {
+      res.setHeader("Content-Disposition", `attachment; filename="${path17.basename(resolved).replace(/"/g, "")}"`);
+    }
     res.sendFile(resolved);
+  });
+  app.get("/api/auth/public-config", (_req, res) => {
+    const db = getDb();
+    let tahunList = [];
+    try {
+      tahunList = db.prepare("SELECT id, tahun, tahun_ajaran, keterangan, status, is_default FROM tahun_anggaran ORDER BY tahun DESC").all();
+    } catch {
+      tahunList = [];
+    }
+    res.json({
+      demoMode: process.env.SPJ_DEMO_LOGIN === "true",
+      minPasswordLength: 8,
+      tahunList
+    });
   });
   app.post("/api/auth/login", (req, res) => {
     const db = getDb();
@@ -47291,10 +47439,18 @@ async function startServer() {
     const user = db.prepare("SELECT * FROM pengguna WHERE username = ?").get(uname);
     if (!user || user.status !== "AKTIF") {
       recordFailedLoginAttempt(clientIp, uname);
+      try {
+        logAudit(db, null, "GAGAL_LOGIN", "pengguna", null, `Percobaan login gagal (${uname.slice(0, 60)}) dari ${clientIp}`, null);
+      } catch {
+      }
       return res.status(401).json({ error: "Akun tidak ditemukan atau tidak aktif." });
     }
     if (!bcrypt3.compareSync(String(password), user.password_hash)) {
       recordFailedLoginAttempt(clientIp, uname);
+      try {
+        logAudit(db, user.id, "GAGAL_LOGIN", "pengguna", user.id, `Kata sandi salah (${uname.slice(0, 60)}) dari ${clientIp}`, user.jenjang_id ?? null);
+      } catch {
+      }
       return res.status(401).json({ error: "Kata sandi salah." });
     }
     clearAccountLoginAttempt(clientIp, uname);
@@ -47329,14 +47485,15 @@ async function startServer() {
         jenjang_id: primaryJenjangId,
         allowed_jenjang_ids: allowedIds,
         jenjang_kode: primaryJenjang?.kode || (role === "SUPER_ADMIN_YAYASAN" ? "YAYASAN" : ""),
-        jenjang_nama: primaryJenjang?.nama_singkat || (role === "SUPER_ADMIN_YAYASAN" ? "Yayasan (5 Lembaga)" : "")
+        jenjang_nama: primaryJenjang?.nama_singkat || (role === "SUPER_ADMIN_YAYASAN" ? "Yayasan (Multi Lembaga)" : ""),
+        must_change_password: Boolean(user.must_change_password)
       },
       allowedJenjangs,
       defaultJenjangId: primaryJenjangId ?? (allowedIds[0] || 1)
     });
   });
   app.get("/api/auth/me", (req, res) => {
-    const actor = requireAuth(req, res);
+    const actor = requireAuth(req, res, { allowPasswordChangeRequired: true });
     if (!actor) return;
     const db = getDb();
     const allowedJenjangs = actor.role === "SUPER_ADMIN_YAYASAN" ? db.prepare("SELECT * FROM jenjang WHERE aktif = 1 ORDER BY id ASC").all() : actor.allowed_jenjang_ids.length > 0 ? db.prepare(`SELECT * FROM jenjang WHERE id IN (${actor.allowed_jenjang_ids.map(() => "?").join(", ")}) ORDER BY id ASC`).all(...actor.allowed_jenjang_ids) : [];
@@ -47350,9 +47507,68 @@ async function startServer() {
         jenjang_id: actor.jenjang_id,
         allowed_jenjang_ids: actor.allowed_jenjang_ids,
         jenjang_kode: primaryJenjang?.kode || (actor.role === "SUPER_ADMIN_YAYASAN" ? "YAYASAN" : ""),
-        jenjang_nama: primaryJenjang?.nama_singkat || (actor.role === "SUPER_ADMIN_YAYASAN" ? "Yayasan (5 Lembaga)" : "")
+        jenjang_nama: primaryJenjang?.nama_singkat || (actor.role === "SUPER_ADMIN_YAYASAN" ? "Yayasan (Multi Lembaga)" : ""),
+        must_change_password: Boolean(actor.must_change_password)
       },
       allowedJenjangs
+    });
+  });
+  app.post("/api/auth/change-password", (req, res) => {
+    const actor = requireAuth(req, res, { allowPasswordChangeRequired: true });
+    if (!actor) return;
+    const db = getDb();
+    const { currentPassword, newPassword } = req.body || {};
+    const cur = String(currentPassword || "");
+    const nxt = String(newPassword || "");
+    if (!cur || !nxt) {
+      return res.status(400).json({ error: "Kata sandi saat ini dan kata sandi baru wajib diisi." });
+    }
+    if (nxt.length < 8) {
+      return res.status(400).json({ error: "Kata sandi baru minimal 8 karakter." });
+    }
+    if (nxt.toLowerCase() === actor.username.toLowerCase()) {
+      return res.status(400).json({ error: "Kata sandi baru tidak boleh sama dengan username." });
+    }
+    if (cur === nxt) {
+      return res.status(400).json({ error: "Kata sandi baru harus berbeda dari kata sandi saat ini." });
+    }
+    const row = db.prepare("SELECT * FROM pengguna WHERE id = ?").get(actor.id);
+    if (!row || !bcrypt3.compareSync(cur, row.password_hash)) {
+      logAudit(db, actor.id, "GAGAL_UBAH_PASSWORD", "pengguna", actor.id, `Kata sandi lama tidak cocok (${actor.username})`, actor.jenjang_id);
+      return res.status(400).json({ error: "Kata sandi saat ini salah." });
+    }
+    const nextVersion = Number(row.token_version ?? 1) + 1;
+    const hash = bcrypt3.hashSync(nxt, 10);
+    db.prepare(
+      `UPDATE pengguna
+       SET password_hash = ?, must_change_password = 0, password_changed_at = datetime('now', 'localtime'), token_version = ?
+       WHERE id = ?`
+    ).run(hash, nextVersion, actor.id);
+    const oldToken = extractBearerToken(req);
+    if (oldToken) revokeToken(db, oldToken);
+    const newToken = createAuthToken({
+      id: row.id,
+      role: row.role,
+      jenjang_id: actor.jenjang_id,
+      token_version: nextVersion
+    });
+    logAudit(db, actor.id, "UBAH_PASSWORD", "pengguna", actor.id, `Kata sandi berhasil diperbarui (${actor.username})`, actor.jenjang_id);
+    const primaryJenjang = actor.jenjang_id ? db.prepare("SELECT kode, nama, nama_singkat FROM jenjang WHERE id = ?").get(actor.jenjang_id) : null;
+    return res.json({
+      ok: true,
+      token: newToken,
+      user: {
+        id: actor.id,
+        nama: actor.nama,
+        username: actor.username,
+        role: actor.role,
+        status: row.status,
+        jenjang_id: actor.jenjang_id,
+        allowed_jenjang_ids: actor.allowed_jenjang_ids,
+        jenjang_kode: primaryJenjang?.kode || (actor.role === "SUPER_ADMIN_YAYASAN" ? "YAYASAN" : ""),
+        jenjang_nama: primaryJenjang?.nama_singkat || (actor.role === "SUPER_ADMIN_YAYASAN" ? "Yayasan (Multi Lembaga)" : ""),
+        must_change_password: false
+      }
     });
   });
   app.post("/api/auth/logout", (req, res) => {
@@ -47373,7 +47589,8 @@ async function startServer() {
     if (!requireRole(actor, ["SUPER_ADMIN_YAYASAN", "ADMIN"], res)) return;
     const db = getDb();
     const baseSelect = `
-      SELECT p.id, p.nama, p.username, p.role, p.jenjang_id, p.allowed_jenjang_ids, p.status, p.created_at,
+      SELECT p.id, p.nama, p.username, p.role, p.jenjang_id, p.allowed_jenjang_ids, p.status,
+             COALESCE(p.must_change_password, 0) as must_change_password, p.password_changed_at, p.created_at,
              j.kode as jenjang_kode, j.nama_singkat as jenjang_singkat, j.nama as jenjang_nama
       FROM pengguna p
       LEFT JOIN jenjang j ON j.id = p.jenjang_id
@@ -47395,9 +47612,12 @@ async function startServer() {
     if (!actor) return;
     if (!requireRole(actor, ["SUPER_ADMIN_YAYASAN", "ADMIN"], res)) return;
     const db = getDb();
-    const { nama, username, password, role, jenjang_id, allowed_jenjang_ids } = req.body || {};
+    const { nama, username, password, role, jenjang_id, allowed_jenjang_ids, must_change_password } = req.body || {};
     if (!nama || !username || !password || !role) {
       return res.status(400).json({ error: "Lengkapi nama, username, kata sandi, dan peran." });
+    }
+    if (String(password).length < 8) {
+      return res.status(400).json({ error: "Kata sandi pengguna baru minimal 8 karakter." });
     }
     if (!ALL_USER_ROLES.includes(role)) {
       return res.status(400).json({ error: "Peran pengguna tidak valid." });
@@ -47426,12 +47646,13 @@ async function startServer() {
     }
     try {
       const hash = bcrypt3.hashSync(String(password), 10);
+      const requireChange = must_change_password === false || must_change_password === 0 ? 0 : 1;
       const info = db.prepare(
-        `INSERT INTO pengguna (nama, username, password_hash, role, jenjang_id, allowed_jenjang_ids, status)
-           VALUES (?, ?, ?, ?, ?, ?, 'AKTIF')`
-      ).run(String(nama).trim(), String(username).trim(), hash, role, targetJenjangId, targetAllowedJson);
+        `INSERT INTO pengguna (nama, username, password_hash, role, jenjang_id, allowed_jenjang_ids, status, must_change_password)
+           VALUES (?, ?, ?, ?, ?, ?, 'AKTIF', ?)`
+      ).run(String(nama).trim(), String(username).trim(), hash, role, targetJenjangId, targetAllowedJson, requireChange);
       logAudit(db, actor.id, "TAMBAH_PENGGUNA", "pengguna", Number(info.lastInsertRowid), `Tambah pengguna ${username} (${role})`, targetJenjangId);
-      res.json({ id: info.lastInsertRowid });
+      res.json({ id: info.lastInsertRowid, must_change_password: Boolean(requireChange) });
     } catch (e) {
       res.status(400).json({ error: e.message?.includes("UNIQUE") ? "Username sudah digunakan." : e.message });
     }
@@ -47444,7 +47665,7 @@ async function startServer() {
     const id = Number(req.params.id);
     const target = db.prepare("SELECT * FROM pengguna WHERE id = ?").get(id);
     if (!target) return res.status(404).json({ error: "Pengguna tidak ditemukan." });
-    const { nama, role, status, password, jenjang_id, allowed_jenjang_ids } = req.body || {};
+    const { nama, role, status, password, jenjang_id, allowed_jenjang_ids, must_change_password } = req.body || {};
     const nextRole = role ?? target.role;
     if (!ALL_USER_ROLES.includes(nextRole)) {
       return res.status(400).json({ error: "Peran pengguna tidak valid." });
@@ -47463,7 +47684,11 @@ async function startServer() {
     const nextJenjangId = nextRole === "SUPER_ADMIN_YAYASAN" ? null : jenjang_id !== void 0 && actor.role === "SUPER_ADMIN_YAYASAN" ? Number(jenjang_id) : target.jenjang_id ?? actor.jenjang_id ?? 1;
     const nextAllowedJson = nextRole === "SUPER_ADMIN_YAYASAN" ? "[]" : allowed_jenjang_ids !== void 0 && actor.role === "SUPER_ADMIN_YAYASAN" ? JSON.stringify(parseAllowedJenjangIds(allowed_jenjang_ids, nextJenjangId)) : target.allowed_jenjang_ids || "[]";
     const nextStatus = status === "NONAKTIF" ? "NONAKTIF" : "AKTIF";
-    const hasPasswordChange = Boolean(password && String(password).trim().length >= 4);
+    const rawNewPass = password !== void 0 && password !== null ? String(password).trim() : "";
+    if (rawNewPass.length > 0 && rawNewPass.length < 8) {
+      return res.status(400).json({ error: "Kata sandi baru minimal 8 karakter." });
+    }
+    const hasPasswordChange = rawNewPass.length >= 8;
     const shouldBumpVersion = hasPasswordChange || nextRole !== target.role || nextStatus !== target.status || Number(nextJenjangId ?? 0) !== Number(target.jenjang_id ?? 0) || nextAllowedJson !== String(target.allowed_jenjang_ids || "[]");
     db.prepare(
       `UPDATE pengguna
@@ -47480,9 +47705,22 @@ async function startServer() {
       id
     );
     if (hasPasswordChange) {
-      db.prepare("UPDATE pengguna SET password_hash = ? WHERE id = ?").run(bcrypt3.hashSync(String(password), 10), id);
+      const requireChange = must_change_password === false || must_change_password === 0 ? 0 : 1;
+      db.prepare(
+        "UPDATE pengguna SET password_hash = ?, must_change_password = ?, password_changed_at = datetime('now', 'localtime') WHERE id = ?"
+      ).run(bcrypt3.hashSync(rawNewPass, 10), requireChange, id);
+    } else if (must_change_password !== void 0) {
+      db.prepare("UPDATE pengguna SET must_change_password = ? WHERE id = ?").run(must_change_password ? 1 : 0, id);
     }
-    logAudit(db, actor.id, "UBAH_PENGGUNA", "pengguna", id, `Perbarui pengguna ID ${id}`, nextJenjangId);
+    logAudit(
+      db,
+      actor.id,
+      hasPasswordChange ? "RESET_PASSWORD_PENGGUNA" : "UBAH_PENGGUNA",
+      "pengguna",
+      id,
+      `Perbarui pengguna ID ${id}${hasPasswordChange ? " (reset sandi)" : ""}`,
+      nextJenjangId
+    );
     res.json({ ok: true });
   });
   app.delete("/api/users/:id", (req, res) => {
@@ -47584,7 +47822,7 @@ async function startServer() {
   app.post("/api/tahun-ajaran", (req, res) => {
     const actor = requireAuth(req, res);
     if (!actor) return;
-    if (!requireRole(actor, ["SUPER_ADMIN_YAYASAN", "ADMIN"], res)) return;
+    if (!requireRole(actor, ["SUPER_ADMIN_YAYASAN"], res)) return;
     const db = getDb();
     const { tahun, tahun_ajaran, keterangan, status, is_default, copy_from_tahun } = req.body || {};
     const yr = Number(tahun);
@@ -47622,7 +47860,7 @@ async function startServer() {
   app.put("/api/tahun-ajaran/:id", (req, res) => {
     const actor = requireAuth(req, res);
     if (!actor) return;
-    if (!requireRole(actor, ["SUPER_ADMIN_YAYASAN", "ADMIN"], res)) return;
+    if (!requireRole(actor, ["SUPER_ADMIN_YAYASAN"], res)) return;
     const db = getDb();
     const id = Number(req.params.id);
     const existing = db.prepare("SELECT * FROM tahun_anggaran WHERE id = ?").get(id);
@@ -47642,7 +47880,8 @@ async function startServer() {
         id
       );
     })();
-    logAudit(db, actor.id, "UBAH_TAHUN_AJARAN", "tahun_anggaran", id, `Memperbarui Tahun Ajaran ${existing.tahun}`, actor.jenjang_id);
+    const actionName = st !== existing.status ? st === "TUTUP" ? "KUNCI_TAHUN" : "BUKA_KUNCI_TAHUN" : "UBAH_TAHUN_AJARAN";
+    logAudit(db, actor.id, actionName, "tahun_anggaran", id, `Memperbarui Tahun Ajaran ${existing.tahun} (status: ${st})`, actor.jenjang_id);
     res.json(db.prepare("SELECT * FROM tahun_anggaran WHERE id = ?").get(id));
   });
   app.post("/api/tahun-ajaran/copy-master", (req, res) => {
@@ -48565,18 +48804,46 @@ async function startServer() {
     if (!requireRole(actor, [...allowedUploadRoles], res)) return;
     const jenjangId = resolveAuthorizedJenjangId(req, res, actor);
     if (!jenjangId) return;
-    const rawFolder = String(req.query.folder || "bukti_transaksi").replace(/[^a-zA-Z0-9_/-]/g, "");
-    if (rawFolder === "ustadz_doc") {
+    const ALLOWED_UPLOAD_FOLDERS = /* @__PURE__ */ new Set([
+      "bukti_transaksi",
+      "nota",
+      "kwitansi",
+      "dokumentasi",
+      "logo",
+      "logo_kemenag",
+      "kop_surat",
+      "ttd",
+      "denah",
+      "kartu_pelajar",
+      "stempel",
+      "ustadz_doc",
+      "siswa_doc",
+      "pajak",
+      "arsip_spj",
+      "umum"
+    ]);
+    const cleanFolder = ALLOWED_UPLOAD_FOLDERS.has(reqFolder) ? reqFolder : "";
+    if (!cleanFolder) {
+      return res.status(400).json({ error: "Folder tujuan unggahan tidak diizinkan." });
+    }
+    if (cleanFolder === "ustadz_doc") {
       req.query.folder = `berkas_guru/jenjang_${jenjangId}`;
-    } else if (rawFolder === "siswa_doc") {
+    } else if (cleanFolder === "siswa_doc") {
       req.query.folder = `berkas_siswa/jenjang_${jenjangId}`;
-    } else if (!rawFolder.includes(`jenjang_${jenjangId}`)) {
-      req.query.folder = `bukti_transaksi/jenjang_${jenjangId}/${rawFolder || "umum"}`;
+    } else if (cleanFolder === "pajak") {
+      req.query.folder = `pajak/jenjang_${jenjangId}`;
+    } else if (cleanFolder === "arsip_spj") {
+      req.query.folder = `arsip_spj/jenjang_${jenjangId}`;
+    } else if (cleanFolder === "logo" || cleanFolder === "logo_kemenag" || cleanFolder === "stempel") {
+      req.query.folder = `logo/jenjang_${jenjangId}/${cleanFolder}`;
+    } else {
+      req.query.folder = `bukti_transaksi/jenjang_${jenjangId}/${cleanFolder}`;
     }
     upload.single("file")(req, res, (err) => {
       if (err) return res.status(400).json({ error: err.message || "Gagal mengunggah file." });
       if (!req.file) return res.status(400).json({ error: "File tidak ditemukan." });
       const rel = path17.relative(STORAGE_DIR, req.file.path).replace(/\\/g, "/");
+      logAudit(getDb(), actor.id, "UPLOAD_FILE", "storage", null, `Unggah ${req.file.originalname} ke ${cleanFolder}`, jenjangId);
       res.json({ nama_file: req.file.originalname, lokasi_file: rel, url: `/storage/${rel}` });
     });
   });
@@ -48605,6 +48872,7 @@ async function startServer() {
       return res.status(400).json({ error: "Nominal pagu dan tanggal penetapan wajib diisi." });
     }
     const targetYr = Number(tahun || activeTahun);
+    if (!assertTahunAnggaranUnlocked(db, targetYr, res, "penambahan pagu anggaran")) return;
     const info = db.prepare(
       `INSERT INTO pagu_anggaran (jenjang_id, tahun, sumber_dana, pagu, tanggal_penetapan, nomor_sk, keterangan)
          VALUES (?, ?, ?, ?, ?, ?, ?)`
@@ -48623,12 +48891,15 @@ async function startServer() {
     if (!assertRecordJenjang(actor, existing.jenjang_id, res)) return;
     const activeTahun = getTahunFromReq(req);
     const { tahun, sumber_dana, pagu, tanggal_penetapan, nomor_sk, keterangan } = req.body || {};
+    const nextTahun = Number(tahun || activeTahun);
+    if (!assertTahunAnggaranUnlocked(db, existing.tahun || activeTahun, res, "perubahan pagu anggaran")) return;
+    if (!assertTahunAnggaranUnlocked(db, nextTahun, res, "pemindahan tahun pagu anggaran")) return;
     if (pagu === void 0 || Number(pagu) < 0 || !tanggal_penetapan) {
       return res.status(400).json({ error: "Nominal pagu dan tanggal penetapan wajib diisi." });
     }
     db.prepare(
       `UPDATE pagu_anggaran SET tahun = ?, sumber_dana = ?, pagu = ?, tanggal_penetapan = ?, nomor_sk = ?, keterangan = ? WHERE id = ?`
-    ).run(Number(tahun || activeTahun), sumber_dana || "BOS Madrasah Diniyah", Number(pagu), tanggal_penetapan, nomor_sk || "", keterangan || "", id);
+    ).run(nextTahun, sumber_dana || "BOS Madrasah Diniyah", Number(pagu), tanggal_penetapan, nomor_sk || "", keterangan || "", id);
     logAudit(db, actor.id, "UBAH_PAGU", "pagu_anggaran", id, `Memperbarui pagu ID ${id} menjadi Rp${pagu}`, existing.jenjang_id);
     res.json({ ok: true });
   });
@@ -48638,9 +48909,10 @@ async function startServer() {
     if (!requireRole(actor, ["SUPER_ADMIN_YAYASAN", "ADMIN", "BENDAHARA"], res)) return;
     const db = getDb();
     const id = Number(req.params.id);
-    const existing = db.prepare("SELECT jenjang_id FROM pagu_anggaran WHERE id = ?").get(id);
+    const existing = db.prepare("SELECT jenjang_id, tahun FROM pagu_anggaran WHERE id = ?").get(id);
     if (!existing) return res.status(404).json({ error: "Data pagu anggaran tidak ditemukan." });
     if (!assertRecordJenjang(actor, existing.jenjang_id, res)) return;
+    if (!assertTahunAnggaranUnlocked(db, existing.tahun || getTahunFromReq(req), res, "penghapusan pagu anggaran")) return;
     db.prepare("DELETE FROM pagu_anggaran WHERE id = ?").run(id);
     logAudit(db, actor.id, "HAPUS_PAGU", "pagu_anggaran", id, `Menghapus pagu ID ${id}`, existing.jenjang_id);
     res.json({ ok: true });
@@ -48690,6 +48962,7 @@ async function startServer() {
     if (!tahap || !tanggal_pencairan || !jumlah || Number(jumlah) <= 0) {
       return res.status(400).json({ error: "Tahap, tanggal pencairan, dan nominal harus valid." });
     }
+    if (!assertTahunAnggaranUnlocked(db, tahun, res, "pencatatan pencairan dana")) return;
     if (!assertStageMutationAllowed(db, jenjangId, tahun, { date: tanggal_pencairan, tahap }, res, "pencatatan pencairan dana")) {
       return;
     }
@@ -48733,6 +49006,7 @@ async function startServer() {
       return res.status(400).json({ error: "Tahap, tanggal pencairan, dan nominal harus valid." });
     }
     const targetTahun = existing.tahun || getTahunFromReq(req);
+    if (!assertTahunAnggaranUnlocked(db, targetTahun, res, "perubahan pencairan dana")) return;
     if (!assertStageMutationAllowed(db, existing.jenjang_id, targetTahun, { date: existing.tanggal_pencairan, tahap: existing.tahap }, res, "perubahan pencairan dana")) {
       return;
     }
@@ -48774,6 +49048,7 @@ async function startServer() {
     if (!existing) return res.status(404).json({ error: "Data pencairan tidak ditemukan." });
     if (!assertRecordJenjang(actor, existing.jenjang_id, res)) return;
     const targetTahun = existing.tahun || getTahunFromReq(req);
+    if (!assertTahunAnggaranUnlocked(db, targetTahun, res, "penghapusan pencairan dana")) return;
     if (!assertStageMutationAllowed(db, existing.jenjang_id, targetTahun, { date: existing.tanggal_pencairan, tahap: existing.tahap }, res, "penghapusan pencairan dana")) {
       return;
     }
@@ -48896,6 +49171,7 @@ async function startServer() {
     if (!jenjangId) return;
     const db = getDb();
     const tahun = getTahunFromReq(req);
+    if (!assertTahunAnggaranUnlocked(db, tahun, res, "penambahan alokasi anggaran")) return;
     const { kategori_id, kode_anggaran, nama_kegiatan, uraian, jumlah_anggaran } = req.body || {};
     if (!kategori_id || !kode_anggaran || !nama_kegiatan) {
       return res.status(400).json({ error: "Kategori, kode anggaran, dan nama kegiatan wajib diisi." });
@@ -48918,9 +49194,10 @@ async function startServer() {
     if (!requireRole(actor, ["SUPER_ADMIN_YAYASAN", "ADMIN", "BENDAHARA"], res)) return;
     const db = getDb();
     const id = Number(req.params.id);
-    const existing = db.prepare("SELECT jenjang_id FROM alokasi_anggaran WHERE id = ?").get(id);
+    const existing = db.prepare("SELECT jenjang_id, tahun FROM alokasi_anggaran WHERE id = ?").get(id);
     if (!existing) return res.status(404).json({ error: "Data alokasi anggaran tidak ditemukan." });
     if (!assertRecordJenjang(actor, existing.jenjang_id, res)) return;
+    if (!assertTahunAnggaranUnlocked(db, existing.tahun || getTahunFromReq(req), res, "perubahan alokasi anggaran")) return;
     const { kategori_id, kode_anggaran, nama_kegiatan, uraian, jumlah_anggaran } = req.body || {};
     if (!kategori_id || !kode_anggaran || !nama_kegiatan) {
       return res.status(400).json({ error: "Kategori, kode anggaran, dan nama kegiatan wajib diisi." });
@@ -48943,9 +49220,10 @@ async function startServer() {
     if (!requireRole(actor, ["SUPER_ADMIN_YAYASAN", "ADMIN", "BENDAHARA"], res)) return;
     const db = getDb();
     const id = Number(req.params.id);
-    const existing = db.prepare("SELECT jenjang_id FROM alokasi_anggaran WHERE id = ?").get(id);
+    const existing = db.prepare("SELECT jenjang_id, tahun FROM alokasi_anggaran WHERE id = ?").get(id);
     if (!existing) return res.status(404).json({ error: "Data alokasi anggaran tidak ditemukan." });
     if (!assertRecordJenjang(actor, existing.jenjang_id, res)) return;
+    if (!assertTahunAnggaranUnlocked(db, existing.tahun || getTahunFromReq(req), res, "penghapusan alokasi anggaran")) return;
     db.prepare("UPDATE transaksi SET alokasi_id = NULL WHERE alokasi_id = ?").run(id);
     db.prepare("DELETE FROM alokasi_anggaran WHERE id = ?").run(id);
     logAudit(db, actor.id, "HAPUS_ALOKASI", "alokasi_anggaran", id, `Menghapus alokasi ID ${id}`, existing.jenjang_id);
@@ -49035,6 +49313,7 @@ async function startServer() {
     if (!b.tanggal || !b.jenis_transaksi || !b.uraian || !b.nama_penerima) {
       return res.status(400).json({ error: "Tanggal, jenis transaksi, uraian, dan penerima wajib diisi." });
     }
+    if (!assertTahunAnggaranUnlocked(db, tahun, res, "pencatatan transaksi")) return;
     if (!assertStageMutationAllowed(db, jenjangId, tahun, b.tanggal, res, "pencatatan transaksi")) {
       return;
     }
@@ -49242,6 +49521,14 @@ async function startServer() {
     if (!existing) return res.status(404).json({ error: "Transaksi tidak ditemukan." });
     if (!assertRecordJenjang(actor, existing.jenjang_id, res)) return;
     const trxTahun = existing.tahun || getTahunFromReq(req);
+    if (!assertTahunAnggaranUnlocked(db, trxTahun, res, "perubahan transaksi")) return;
+    if (b.alokasi_id) {
+      const alokOwner = db.prepare("SELECT id, jenjang_id FROM alokasi_anggaran WHERE id = ?").get(Number(b.alokasi_id));
+      if (!alokOwner) return res.status(400).json({ error: "Alokasi anggaran tidak ditemukan." });
+      if (alokOwner.jenjang_id !== existing.jenjang_id) {
+        return res.status(403).json({ error: "Alokasi anggaran tersebut bukan milik lembaga transaksi." });
+      }
+    }
     if (!assertStageMutationAllowed(db, existing.jenjang_id, trxTahun, existing.tanggal, res, "perubahan transaksi")) {
       return;
     }
@@ -49414,6 +49701,7 @@ async function startServer() {
     if (!existing) return res.status(404).json({ error: "Transaksi tidak ditemukan." });
     if (!assertRecordJenjang(actor, existing.jenjang_id, res)) return;
     const trxTahun = existing.tahun || getTahunFromReq(req);
+    if (!assertTahunAnggaranUnlocked(db, trxTahun, res, "pembatalan transaksi")) return;
     if (!assertStageMutationAllowed(db, existing.jenjang_id, trxTahun, existing.tanggal, res, "pembatalan transaksi")) {
       return;
     }
@@ -49438,6 +49726,7 @@ async function startServer() {
     if (!existing) return res.status(404).json({ error: "Transaksi tidak ditemukan." });
     if (!assertRecordJenjang(actor, existing.jenjang_id, res)) return;
     const trxTahun = existing.tahun || getTahunFromReq(req);
+    if (!assertTahunAnggaranUnlocked(db, trxTahun, res, "penghapusan transaksi")) return;
     if (!assertStageMutationAllowed(db, existing.jenjang_id, trxTahun, existing.tanggal, res, "penghapusan transaksi")) {
       return;
     }
@@ -50373,6 +50662,7 @@ async function startServer() {
         const fileName2 = `SPJ_LENGKAP_${jKode}_${tahun}${stage.fileSuffix}_F4.docx`;
         fs16.writeFileSync(path17.join(wordDir, fileName2), buffer2);
         logAudit(db, actor.id, "CETAK_1_KLIK_WORD", "transaksi", null, `1-Klik Cetak Lengkap Word ${fileName2}`, jenjangId);
+        logPrintEvent(db, { jenjangId, tahun, tahap, jenisLaporan: "SPJ_LENGKAP_WORD", format: "DOCX", namaFile: fileName2, actorId: actor.id, actorNama: actor.nama });
         res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
         res.setHeader("Content-Disposition", `attachment; filename="${fileName2}"`);
         return res.send(buffer2);
@@ -50383,6 +50673,7 @@ async function startServer() {
       const fileName = `SPJ_LENGKAP_${jKode}_${tahun}${stage.fileSuffix}.pdf`;
       fs16.writeFileSync(path17.join(pdfDir, fileName), buffer);
       logAudit(db, actor.id, "CETAK_1_KLIK_PDF", "transaksi", null, `1-Klik Cetak Lengkap PDF ${fileName}`, jenjangId);
+      logPrintEvent(db, { jenjangId, tahun, tahap, jenisLaporan: "SPJ_LENGKAP_PDF", format: "PDF", namaFile: fileName, actorId: actor.id, actorNama: actor.nama });
       res.setHeader("Content-Type", "application/pdf");
       res.setHeader("Content-Disposition", `${download ? "attachment" : "inline"}; filename="${fileName}"`);
       return res.send(buffer);
@@ -50409,6 +50700,7 @@ async function startServer() {
       if (!fs16.existsSync(pdfDir)) fs16.mkdirSync(pdfDir, { recursive: true });
       fs16.writeFileSync(path17.join(pdfDir, fileName), buffer);
       logAudit(db, actor.id, "GENERATE_SPJ_PDF", "transaksi", null, `Generate ${fileName}`, jenjangId);
+      logPrintEvent(db, { jenjangId, tahun, tahap, jenisLaporan: "SPJ_KUSTOM_PDF", format: "PDF", namaFile: fileName, actorId: actor.id, actorNama: actor.nama });
       res.setHeader("Content-Type", "application/pdf");
       res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
       res.send(buffer);
@@ -50438,6 +50730,7 @@ async function startServer() {
       if (!fs16.existsSync(excelDir)) fs16.mkdirSync(excelDir, { recursive: true });
       fs16.writeFileSync(path17.join(excelDir, fileName), buffer);
       logAudit(db, actor.id, "EXPORT_EXCEL", "transaksi", null, `Export ${fileName}`, jenjangId);
+      logPrintEvent(db, { jenjangId, tahun, tahap, jenisLaporan: "REKAP_SPJ_EXCEL", format: "XLSX", namaFile: fileName, actorId: actor.id, actorNama: actor.nama });
       res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
       res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
       res.send(buffer);
@@ -50465,6 +50758,7 @@ async function startServer() {
       const outPath = path17.join(wordDir, fileName);
       fs16.writeFileSync(outPath, buffer);
       logAudit(db, actor.id, "EXPORT_WORD", "transaksi", null, `Export ${fileName}`, jenjangId);
+      logPrintEvent(db, { jenjangId, tahun, tahap, jenisLaporan: "SPJ_KUSTOM_WORD", format: "DOCX", namaFile: fileName, actorId: actor.id, actorNama: actor.nama });
       res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
       res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
       res.send(buffer);
@@ -50495,12 +50789,48 @@ async function startServer() {
       const outPath = path17.join(wordDir, fileName);
       fs16.writeFileSync(outPath, buffer);
       logAudit(db, actor.id, "EXPORT_WORD", "transaksi", null, `Export ${fileName}`, jenjangId);
+      logPrintEvent(db, { jenjangId, tahun, tahap, jenisLaporan: "SPJ_LENGKAP_WORD", format: "DOCX", namaFile: fileName, actorId: actor.id, actorNama: actor.nama });
       res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
       res.setHeader("Content-Disposition", `attachment; filename="${fileName}"`);
       res.send(buffer);
     } catch (e) {
       res.status(500).json({ error: e.message });
     }
+  });
+  app.get("/api/print-log", (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const jenjangId = resolveAuthorizedJenjangId(req, res, actor);
+    if (!jenjangId) return;
+    const db = getDb();
+    const tahun = getTahunFromReq(req);
+    const rows = db.prepare(
+      `SELECT * FROM print_log
+         WHERE jenjang_id = ? AND tahun = ?
+         ORDER BY datetime(created_at) DESC, id DESC
+         LIMIT 200`
+    ).all(jenjangId, tahun);
+    res.json({ rows, tahun, jenjangId });
+  });
+  app.post("/api/print-log", (req, res) => {
+    const actor = requireAuth(req, res);
+    if (!actor) return;
+    const jenjangId = resolveAuthorizedJenjangId(req, res, actor);
+    if (!jenjangId) return;
+    const db = getDb();
+    const tahun = getTahunFromReq(req);
+    const { tahap, jenis_laporan, format, nama_file } = req.body || {};
+    logPrintEvent(db, {
+      jenjangId,
+      tahun,
+      tahap: String(tahap || "TAHUNAN"),
+      jenisLaporan: String(jenis_laporan || "CETAK_LAPORAN").slice(0, 100),
+      format: String(format || "PDF").slice(0, 16),
+      namaFile: String(nama_file || "").slice(0, 180),
+      actorId: actor.id,
+      actorNama: actor.nama
+    });
+    res.json({ ok: true });
   });
   app.get("/api/backup", (req, res) => {
     const actor = requireAuth(req, res);
@@ -50522,8 +50852,8 @@ async function startServer() {
       const customSub = req.body?.lokasi_tujuan ? String(req.body.lokasi_tujuan).trim() : "";
       let targetDir = defaultBackupDir;
       if (customSub) {
-        const resolved = path17.resolve(STORAGE_DIR, customSub);
-        if (resolved.startsWith(path17.resolve(STORAGE_DIR) + path17.sep) && fs16.existsSync(resolved)) {
+        const resolved = path17.resolve(defaultBackupDir, customSub.replace(/^backups[\\/]/i, ""));
+        if (resolved.startsWith(defaultBackupDir + path17.sep) && fs16.existsSync(resolved)) {
           targetDir = resolved;
         }
       }
@@ -50531,6 +50861,9 @@ async function startServer() {
       const stamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
       const fileName = `BACKUP_SPJ_2026_${stamp}.zip`;
       const destZip = path17.resolve(targetDir, fileName);
+      if (!destZip.startsWith(targetDir + path17.sep)) {
+        return res.status(400).json({ error: "Nama/lokasi file backup tidak valid." });
+      }
       const tempDbCopy = path17.join(defaultBackupDir, `_tmp_${stamp}.db`);
       await db.backup(tempDbCopy);
       await new Promise((resolve, reject) => {
@@ -50641,6 +50974,15 @@ async function startServer() {
             }
             if (rawName.startsWith("storage/") && !entry.isDirectory) {
               const rel = rawName.replace(/^storage\//, "");
+              const unixMode = Number(entry.header?.attr || 0) >>> 16 & 61440;
+              if (unixMode === 40960) {
+                logAudit(getDb(), actor.id, "RESTORE_DITOLAK", "backup_log", null, `Symlink dalam backup ditolak: ${rawName}`, null);
+                return res.status(400).json({ error: `Arsip backup berisi symlink yang tidak diizinkan: ${rawName}` });
+              }
+              if (isBlockedStoragePath(rel)) {
+                logAudit(getDb(), actor.id, "RESTORE_DITOLAK", "backup_log", null, `File terlarang dalam backup ditolak: ${rawName}`, null);
+                return res.status(400).json({ error: `Arsip backup berisi file berisiko yang tidak diizinkan: ${rel}` });
+              }
               const dest = path17.resolve(resolvedStorage, rel);
               if (dest.startsWith(resolvedStorage + path17.sep)) {
                 safeStorageEntries.push({ entry, dest });
@@ -50657,6 +50999,13 @@ async function startServer() {
           repairedIndexes = Boolean(integrity.repairedIndexes);
           salvagedTables = integrity.salvagedTables || [];
           const currentDb = getDb();
+          const safetyStamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+          const safetyDir = path17.resolve(STORAGE_DIR, "backups");
+          if (!fs16.existsSync(safetyDir)) fs16.mkdirSync(safetyDir, { recursive: true });
+          const safetyPath = path17.join(safetyDir, `pre_restore_${safetyStamp}.db`);
+          if (fs16.existsSync(DB_PATH)) {
+            fs16.copyFileSync(DB_PATH, safetyPath);
+          }
           currentDb.close();
           for (const sidecar of [`${DB_PATH}-wal`, `${DB_PATH}-shm`]) {
             if (fs16.existsSync(sidecar)) fs16.unlinkSync(sidecar);
@@ -50677,6 +51026,13 @@ async function startServer() {
           repairedIndexes = Boolean(integrity.repairedIndexes);
           salvagedTables = integrity.salvagedTables || [];
           const currentDb = getDb();
+          const safetyStamp = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-").slice(0, 19);
+          const safetyDir = path17.resolve(STORAGE_DIR, "backups");
+          if (!fs16.existsSync(safetyDir)) fs16.mkdirSync(safetyDir, { recursive: true });
+          const safetyPath = path17.join(safetyDir, `pre_restore_${safetyStamp}.db`);
+          if (fs16.existsSync(DB_PATH)) {
+            fs16.copyFileSync(DB_PATH, safetyPath);
+          }
           currentDb.close();
           for (const sidecar of [`${DB_PATH}-wal`, `${DB_PATH}-shm`]) {
             if (fs16.existsSync(sidecar)) fs16.unlinkSync(sidecar);

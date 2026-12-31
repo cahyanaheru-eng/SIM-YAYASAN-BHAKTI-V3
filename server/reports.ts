@@ -68,6 +68,7 @@ import {
 import {
   getTahapInfo,
   isMadinUlaOrWustha,
+  matchesPencairanStage,
   normalizeReportTahap,
   shouldZeroPriorStage,
   type ReportStageInfo,
@@ -1542,7 +1543,7 @@ export async function generateSpjLengkapPdf(
   const profil = db.prepare('SELECT * FROM profil_madrasah WHERE jenjang_id = ? LIMIT 1').get(jenjangId) as any;
   const pagus = db.prepare('SELECT * FROM pagu_anggaran WHERE tahun = ? AND jenjang_id = ?').all(tahun, jenjangId) as any[];
   const allPencairans = db.prepare("SELECT * FROM pencairan_dana WHERE status = 'DITERIMA' AND jenjang_id = ? AND tahun = ? ORDER BY tanggal_pencairan ASC").all(jenjangId, tahun) as any[];
-  const pencairans = stage.tahap === 'TAHUNAN' ? allPencairans : allPencairans.filter((p) => stage.matchesDate(p.tanggal_pencairan));
+  const pencairans = stage.tahap === 'TAHUNAN' ? allPencairans : allPencairans.filter((p) => matchesPencairanStage(p, stage));
   const alokasis = db
     .prepare(
       `SELECT a.*, k.kode_kategori, k.nama_kategori,
@@ -1580,7 +1581,7 @@ export async function generateSpjLengkapPdf(
   const trxs = stage.tahap === 'TAHUNAN' ? allTrxs : allTrxs.filter((t) => stage.matchesDate(t.tanggal));
   const allKwitansis = db
     .prepare(
-      `SELECT k.*, t.nomor_transaksi, t.metode_pembayaran,
+      `SELECT k.*, t.nomor_transaksi, t.metode_pembayaran, t.tanggal as trx_tanggal,
               COALESCE(NULLIF(a.kode_anggaran, ''), kb.kode_kategori, '') as kode_rekening,
               (SELECT COUNT(*) FROM nota n WHERE n.transaksi_id = k.transaksi_id) as has_nota
        FROM kwitansi k
@@ -1588,20 +1589,20 @@ export async function generateSpjLengkapPdf(
        LEFT JOIN alokasi_anggaran a ON a.id = t.alokasi_id
        LEFT JOIN kategori_belanja kb ON kb.id = t.kategori_id
        WHERE t.status != 'DIBATALKAN' AND t.jenjang_id = ? AND t.tahun = ?
-       ORDER BY k.tanggal ASC, k.id ASC`
+       ORDER BY t.tanggal ASC, k.id ASC`
     )
     .all(jenjangId, tahun) as any[];
-  const kwitansis = stage.tahap === 'TAHUNAN' ? allKwitansis : allKwitansis.filter((k) => stage.matchesDate(k.tanggal));
+  const kwitansis = stage.tahap === 'TAHUNAN' ? allKwitansis : allKwitansis.filter((k) => stage.matchesDate(k.trx_tanggal || k.tanggal));
   const allNotas = db
     .prepare(
-      `SELECT n.*, t.nomor_transaksi
+      `SELECT n.*, t.nomor_transaksi, t.tanggal as trx_tanggal
        FROM nota n
        JOIN transaksi t ON t.id = n.transaksi_id
        WHERE t.status != 'DIBATALKAN' AND t.jenjang_id = ? AND t.tahun = ?
-       ORDER BY n.tanggal ASC, n.id ASC`
+       ORDER BY t.tanggal ASC, n.id ASC`
     )
     .all(jenjangId, tahun) as any[];
-  const notas = stage.tahap === 'TAHUNAN' ? allNotas : allNotas.filter((n) => stage.matchesDate(n.tanggal));
+  const notas = stage.tahap === 'TAHUNAN' ? allNotas : allNotas.filter((n) => stage.matchesDate(n.trx_tanggal || n.tanggal));
   const allDoks = db
     .prepare(
       `SELECT d.*, t.nomor_transaksi, t.tanggal, t.uraian
@@ -1924,10 +1925,14 @@ export async function generateSpjLengkapPdf(
       );
       const totalPagu = pagus.reduce((s, p) => s + Number(p.pagu || 0), 0);
       const totalCairStage = pencairans.reduce((s, p) => s + Number(p.jumlah || 0), 0);
+      const totalCairAll = allPencairans.reduce((s, p) => s + Number(p.jumlah || 0), 0);
       y = drawReportsKpiStrip(y, [
         { label: `Pagu Tahun ${tahun}`, value: fmtRp(totalPagu), accent: '#0F172A' },
         { label: `Pencairan ${stage.shortLabel}`, value: fmtRp(totalCairStage), accent: '#14532D' },
-        { label: 'Sisa Pagu Belum Cair', value: fmtRp(totalPagu - totalCairStage), accent: '#0369A1' },
+        ...(stage.tahap !== 'TAHUNAN'
+          ? [{ label: `Total Cair Tahun ${tahun}`, value: fmtRp(totalCairAll), accent: '#15803D' }]
+          : []),
+        { label: 'Sisa Pagu Belum Cair', value: fmtRp(totalPagu - totalCairAll), accent: '#0369A1' },
       ]);
 
       const cols = [26, 85, 95, 70, 120, 115];
@@ -2868,7 +2873,7 @@ export async function generateRekapExcel(
     : `SPJ BOS Madrasah Diniyah Miftahul Ulum ${tahun} (${stage.shortLabel})`;
   const pagus = db.prepare('SELECT * FROM pagu_anggaran WHERE tahun = ? AND jenjang_id = ?').all(tahun, jenjangId) as any[];
   const allPencairans = db.prepare("SELECT * FROM pencairan_dana WHERE status = 'DITERIMA' AND jenjang_id = ? AND tahun = ? ORDER BY tanggal_pencairan ASC").all(jenjangId, tahun) as any[];
-  const pencairans = stage.tahap === 'TAHUNAN' ? allPencairans : allPencairans.filter((p) => stage.matchesDate(p.tanggal_pencairan));
+  const pencairans = stage.tahap === 'TAHUNAN' ? allPencairans : allPencairans.filter((p) => matchesPencairanStage(p, stage));
   const alokasis = db
     .prepare(
       `SELECT a.*, k.kode_kategori, k.nama_kategori,
@@ -3155,17 +3160,23 @@ export async function generateSpjWordDocx(
   const profil = (db.prepare('SELECT * FROM profil_madrasah WHERE jenjang_id = ? LIMIT 1').get(jenjangId) as any) || {};
   const pagus = db.prepare('SELECT * FROM pagu_anggaran WHERE tahun = ? AND jenjang_id = ?').all(tahun, jenjangId) as any[];
   const allPencairans = db.prepare("SELECT * FROM pencairan_dana WHERE status = 'DITERIMA' AND jenjang_id = ? AND tahun = ? ORDER BY tanggal_pencairan ASC").all(jenjangId, tahun) as any[];
-  const pencairans = stage.tahap === 'TAHUNAN' ? allPencairans : allPencairans.filter((p) => stage.matchesDate(p.tanggal_pencairan));
+  const pencairans = stage.tahap === 'TAHUNAN' ? allPencairans : allPencairans.filter((p) => matchesPencairanStage(p, stage));
+  const t1StartIso = `${tahun}-01-01`;
+  const t1EndIso = `${tahun}-06-30`;
+  const t2StartIso = `${tahun}-07-01`;
+  const t2EndIso = `${tahun}-12-31`;
   const alokasis = db
     .prepare(
       `SELECT a.*, k.kode_kategori, k.nama_kategori,
-              COALESCE((SELECT SUM(t.total_dibayar) FROM transaksi t WHERE t.alokasi_id = a.id AND t.jenis_transaksi = 'PENGELUARAN' AND t.status != 'DIBATALKAN' AND t.jenjang_id = ? AND t.tahun = ? AND t.tanggal >= ? AND t.tanggal <= ?), 0) as realisasi
+              COALESCE((SELECT SUM(t.total_dibayar) FROM transaksi t WHERE t.alokasi_id = a.id AND t.jenis_transaksi = 'PENGELUARAN' AND t.status != 'DIBATALKAN' AND t.jenjang_id = ? AND t.tahun = ? AND t.tanggal >= ? AND t.tanggal <= ?), 0) as realisasi,
+              COALESCE((SELECT SUM(t.total_dibayar) FROM transaksi t WHERE t.alokasi_id = a.id AND t.jenis_transaksi = 'PENGELUARAN' AND t.status != 'DIBATALKAN' AND t.jenjang_id = ? AND t.tahun = ? AND t.tanggal >= ? AND t.tanggal <= ?), 0) as realisasi_t1,
+              COALESCE((SELECT SUM(t.total_dibayar) FROM transaksi t WHERE t.alokasi_id = a.id AND t.jenis_transaksi = 'PENGELUARAN' AND t.status != 'DIBATALKAN' AND t.jenjang_id = ? AND t.tahun = ? AND t.tanggal >= ? AND t.tanggal <= ?), 0) as realisasi_t2
        FROM alokasi_anggaran a
        JOIN kategori_belanja k ON k.id = a.kategori_id
        WHERE a.jenjang_id = ? AND a.tahun = ?
        ORDER BY k.kode_kategori ASC, a.kode_anggaran ASC`
     )
-    .all(jenjangId, tahun, stage.startIso, stage.endIso, jenjangId, tahun) as any[];
+    .all(jenjangId, tahun, stage.startIso, stage.endIso, jenjangId, tahun, t1StartIso, t1EndIso, jenjangId, tahun, t2StartIso, t2EndIso, jenjangId, tahun) as any[];
   const tahap1Closed = shouldZeroPriorStage(db, jenjangId, tahun);
   const rawKasRows = db.prepare("SELECT * FROM buku_kas WHERE jenis_buku = 'KAS' AND jenjang_id = ? AND tahun = ? ORDER BY tanggal ASC, id ASC").all(jenjangId, tahun) as any[];
   const rawBankRows = db.prepare("SELECT * FROM buku_kas WHERE jenis_buku = 'BANK' AND jenjang_id = ? AND tahun = ? ORDER BY tanggal ASC, id ASC").all(jenjangId, tahun) as any[];
@@ -3193,25 +3204,25 @@ export async function generateSpjWordDocx(
   const trxs = stage.tahap === 'TAHUNAN' ? allTrxs : allTrxs.filter((t) => stage.matchesDate(t.tanggal));
   const allKwitansis = db
     .prepare(
-      `SELECT k.*, t.nomor_transaksi, t.metode_pembayaran,
+      `SELECT k.*, t.nomor_transaksi, t.metode_pembayaran, t.tanggal as trx_tanggal,
               COALESCE(NULLIF(a.kode_anggaran, ''), kb.kode_kategori, '') as kode_rekening,
               (SELECT COUNT(*) FROM nota n WHERE n.transaksi_id = k.transaksi_id) as has_nota
        FROM kwitansi k
        JOIN transaksi t ON t.id = k.transaksi_id
        LEFT JOIN alokasi_anggaran a ON a.id = t.alokasi_id
        LEFT JOIN kategori_belanja kb ON kb.id = t.kategori_id
-       WHERE t.status != 'DIBATALKAN' AND t.jenjang_id = ? AND t.tahun = ? ORDER BY k.tanggal ASC, k.id ASC`
+       WHERE t.status != 'DIBATALKAN' AND t.jenjang_id = ? AND t.tahun = ? ORDER BY t.tanggal ASC, k.id ASC`
     )
     .all(jenjangId, tahun) as any[];
-  const kwitansis = stage.tahap === 'TAHUNAN' ? allKwitansis : allKwitansis.filter((k) => stage.matchesDate(k.tanggal));
+  const kwitansis = stage.tahap === 'TAHUNAN' ? allKwitansis : allKwitansis.filter((k) => stage.matchesDate(k.trx_tanggal || k.tanggal));
   const allNotas = db
     .prepare(
-      `SELECT n.*, t.nomor_transaksi
+      `SELECT n.*, t.nomor_transaksi, t.tanggal as trx_tanggal
        FROM nota n JOIN transaksi t ON t.id = n.transaksi_id
-       WHERE t.status != 'DIBATALKAN' AND t.jenjang_id = ? AND t.tahun = ? ORDER BY n.tanggal ASC, n.id ASC`
+       WHERE t.status != 'DIBATALKAN' AND t.jenjang_id = ? AND t.tahun = ? ORDER BY t.tanggal ASC, n.id ASC`
     )
     .all(jenjangId, tahun) as any[];
-  const notas = stage.tahap === 'TAHUNAN' ? allNotas : allNotas.filter((n) => stage.matchesDate(n.tanggal));
+  const notas = stage.tahap === 'TAHUNAN' ? allNotas : allNotas.filter((n) => stage.matchesDate(n.trx_tanggal || n.tanggal));
   const allDoks = db
     .prepare(
       `SELECT d.*, t.nomor_transaksi, t.tanggal, t.uraian
@@ -3526,11 +3537,12 @@ export async function generateSpjWordDocx(
       const totalDanaKelola = saldoAwal + totalCair;
       const totalReal = trxs.filter((t) => t.jenis_transaksi === 'PENGELUARAN').reduce((s, t) => s + Number(t.total_dibayar || t.jumlah), 0);
       const sisaStage = totalDanaKelola - totalReal;
-      const danaTxt = saldoAwal > 0 ? `${fmtRp(totalDanaKelola)} (termasuk saldo lanjutan Tahap I sebesar ${fmtRp(saldoAwal)})` : fmtRp(totalDanaKelola);
+      const danaTxt = saldoAwal > 0 ? `${fmtRp(totalDanaKelola)} (saldo lanjutan Tahap I sebesar ${fmtRp(saldoAwal)} + penerimaan ${stage.shortLabel} sebesar ${fmtRp(totalCair)})` : fmtRp(totalDanaKelola);
       sec1Children.push(
         new Paragraph({ text: `2. SURAT PERNYATAAN TANGGUNG JAWAB MUTLAK (SPTJM) — ${stage.shortLabel.toUpperCase()}`, heading: HeadingLevel.HEADING_2, pageBreakBefore: sec1Children.length > 0 }),
         makeWordKpiStrip([
-          ['Total Dana Dikelola', fmtRp(totalDanaKelola)],
+          ...(saldoAwal > 0 ? ([['Saldo Lanjutan Tahap I', fmtRp(saldoAwal)]] as Array<[string, string]>) : []),
+          [`Penerimaan ${stage.shortLabel}`, fmtRp(totalCair)],
           ['Total Realisasi Belanja', fmtRp(totalReal)],
           ['Sisa Dana Periode', fmtRp(sisaStage)],
         ]),
@@ -3560,6 +3572,11 @@ export async function generateSpjWordDocx(
   if (selected.has('PENERIMAAN')) {
     const totalPagu = pagus.reduce((s, p) => s + Number(p.pagu || 0), 0);
     const totalCairStage = pencairans.reduce((s, p) => s + Number(p.jumlah || 0), 0);
+    const totalCairAll = allPencairans.reduce((s, p) => s + Number(p.jumlah || 0), 0);
+    const earlyDisbursed =
+      stage.tahap === 'TAHAP_2'
+        ? pencairans.filter((p) => String(p.tanggal_pencairan || '').slice(0, 10) < stage.startIso)
+        : [];
     sec1Children.push(
       new Paragraph({
         text: isPkbm ? `3. RINCIAN PAGU & PENERIMAAN DANA BOSP (${stage.shortLabel.toUpperCase()})` : `3. RINCIAN PAGU & PENERIMAAN DANA BOS (${stage.shortLabel.toUpperCase()})`,
@@ -3569,14 +3586,23 @@ export async function generateSpjWordDocx(
       makeWordKpiStrip([
         [`Pagu Tahun ${tahun}`, fmtRp(totalPagu)],
         [`Pencairan ${stage.shortLabel}`, fmtRp(totalCairStage)],
-        ['Sisa Pagu Belum Cair', fmtRp(totalPagu - totalCairStage)],
+        ...(stage.tahap !== 'TAHUNAN' ? ([['Total Cair Tahunan', fmtRp(totalCairAll)]] as Array<[string, string]>) : []),
+        ['Sisa Pagu Belum Cair', fmtRp(totalPagu - totalCairAll)],
       ]),
+      ...(earlyDisbursed.length > 0
+        ? [
+            pText(
+              `Catatan: Pencairan ${earlyDisbursed.map((p) => `${p.nomor_sp2d} (${fmtRp(p.jumlah)})`).join(', ')} tercatat dengan label Tahap II namun tanggal pencairan bank sebelum 01/07/${tahun}, sehingga tetap dikelompokkan sebagai penerimaan Tahap II.`,
+              { italics: true, size: 17, color: '475569', spaceBefore: 40, spaceAfter: 40 }
+            ),
+          ]
+        : []),
       pText('', { spaceAfter: 40 }),
       makeTable(
         ['No', 'Tahap', 'Nomor SP2D / Bukti', 'Tanggal', 'Bank Tujuan', 'Jumlah'],
         [
           ...pencairans.map((p, i) => [String(i + 1), p.tahap, p.nomor_sp2d, fmtTgl(p.tanggal_pencairan), p.bank_tujuan || '-', fmtRp(p.jumlah)]),
-          ['', 'TOTAL DANA DITERIMA', '', '', '', fmtRp(totalCairStage)],
+          ['', `TOTAL DANA DITERIMA (${stage.shortLabel.toUpperCase()})`, '', '', '', fmtRp(totalCairStage)],
         ],
         [5]
       )
@@ -3586,29 +3612,66 @@ export async function generateSpjWordDocx(
   if (selected.has('ALOKASI') || selected.has('REALISASI')) {
     const totAng = alokasis.reduce((s, a) => s + Number(a.jumlah_anggaran || 0), 0);
     const totReal = alokasis.reduce((s, a) => s + Number(a.realisasi || 0), 0);
-    const totSisa = totAng - totReal;
+    const totRealT1 = alokasis.reduce((s, a) => s + Number(a.realisasi_t1 || 0), 0);
+    const totRealT2 = alokasis.reduce((s, a) => s + Number(a.realisasi_t2 || 0), 0);
+    const totRealKum = totRealT1 + totRealT2;
+    const totSisaKum = totAng - totRealKum;
+    const totSisaStage = totAng - totReal;
     const totPct = totAng > 0 ? ((totReal / totAng) * 100).toFixed(1) : '0.0';
-    sec1Children.push(
-      new Paragraph({ text: `4. RENCANA ALOKASI & REALISASI ANGGARAN (${stage.shortLabel.toUpperCase()})`, heading: HeadingLevel.HEADING_2, pageBreakBefore: sec1Children.length > 0 }),
-      makeWordKpiStrip([
-        ['Total Alokasi Anggaran', fmtRp(totAng)],
-        [`Realisasi (${stage.shortLabel})`, fmtRp(totReal)],
-        ['Sisa & Serapan', `${fmtRp(totSisa)} (${totPct}%)`],
-      ]),
-      pText('', { spaceAfter: 40 }),
-      makeTable(
-        ['No', 'Kode', 'Kegiatan / Komponen', 'Anggaran', 'Realisasi', 'Sisa', '%'],
-        [
-          ...alokasis.map((a, i) => {
-            const sisa = Number(a.jumlah_anggaran) - Number(a.realisasi);
-            const pct = a.jumlah_anggaran > 0 ? ((a.realisasi / a.jumlah_anggaran) * 100).toFixed(1) : '0.0';
-            return [String(i + 1), a.kode_anggaran, a.nama_kegiatan, fmtRp(a.jumlah_anggaran), fmtRp(a.realisasi), fmtRp(sisa), `${pct}%`];
-          }),
-          ['', '', 'TOTAL ALOKASI & REALISASI', fmtRp(totAng), fmtRp(totReal), fmtRp(totSisa), `${totPct}%`],
-        ],
-        [3, 4, 5, 6]
-      )
-    );
+    const totPctKum = totAng > 0 ? ((totRealKum / totAng) * 100).toFixed(1) : '0.0';
+
+    if (stage.tahap === 'TAHAP_2') {
+      sec1Children.push(
+        new Paragraph({ text: `4. RENCANA ALOKASI & REALISASI ANGGARAN (${stage.shortLabel.toUpperCase()})`, heading: HeadingLevel.HEADING_2, pageBreakBefore: sec1Children.length > 0 }),
+        makeWordKpiStrip([
+          ['Anggaran Tahunan', fmtRp(totAng)],
+          ['Realisasi Tahap I (Jan-Jun)', fmtRp(totRealT1)],
+          ['Realisasi Tahap II (Jul-Des)', fmtRp(totRealT2)],
+          ['Sisa Tahunan & Serapan', `${fmtRp(totSisaKum)} (${totPctKum}%)`],
+        ]),
+        pText(
+          'Keterangan: Realisasi Tahap I dan Tahap II dipisahkan agar belanja Tahap I tidak tercampur dalam laporan Tahap II. Sisa Tahunan dihitung dari Anggaran Tahunan dikurangi total kumulatif Tahap I + Tahap II.',
+          { italics: true, size: 17, color: '475569', spaceBefore: 30, spaceAfter: 40 }
+        ),
+        makeTable(
+          ['No', 'Kode', 'Kegiatan / Komponen', 'Anggaran Tahunan', 'Real. Tahap I', 'Real. Tahap II', 'Sisa Tahunan', '% Kum.'],
+          [
+            ...alokasis.map((a, i) => {
+              const ang = Number(a.jumlah_anggaran || 0);
+              const r1 = Number(a.realisasi_t1 || 0);
+              const r2 = Number(a.realisasi_t2 || 0);
+              const sisa = ang - (r1 + r2);
+              const pct = ang > 0 ? (((r1 + r2) / ang) * 100).toFixed(1) : '0.0';
+              return [String(i + 1), a.kode_anggaran, a.nama_kegiatan, fmtRp(ang), fmtRp(r1), fmtRp(r2), fmtRp(sisa), `${pct}%`];
+            }),
+            ['', '', 'TOTAL ALOKASI & REALISASI', fmtRp(totAng), fmtRp(totRealT1), fmtRp(totRealT2), fmtRp(totSisaKum), `${totPctKum}%`],
+          ],
+          [3, 4, 5, 6, 7]
+        )
+      );
+    } else {
+      sec1Children.push(
+        new Paragraph({ text: `4. RENCANA ALOKASI & REALISASI ANGGARAN (${stage.shortLabel.toUpperCase()})`, heading: HeadingLevel.HEADING_2, pageBreakBefore: sec1Children.length > 0 }),
+        makeWordKpiStrip([
+          ['Total Alokasi Anggaran', fmtRp(totAng)],
+          [`Realisasi (${stage.shortLabel})`, fmtRp(totReal)],
+          ['Sisa & Serapan', `${fmtRp(totSisaStage)} (${totPct}%)`],
+        ]),
+        pText('', { spaceAfter: 40 }),
+        makeTable(
+          ['No', 'Kode', 'Kegiatan / Komponen', 'Anggaran', 'Realisasi', 'Sisa', '%'],
+          [
+            ...alokasis.map((a, i) => {
+              const sisa = Number(a.jumlah_anggaran) - Number(a.realisasi);
+              const pct = a.jumlah_anggaran > 0 ? ((a.realisasi / a.jumlah_anggaran) * 100).toFixed(1) : '0.0';
+              return [String(i + 1), a.kode_anggaran, a.nama_kegiatan, fmtRp(a.jumlah_anggaran), fmtRp(a.realisasi), fmtRp(sisa), `${pct}%`];
+            }),
+            ['', '', 'TOTAL ALOKASI & REALISASI', fmtRp(totAng), fmtRp(totReal), fmtRp(totSisaStage), `${totPct}%`],
+          ],
+          [3, 4, 5, 6]
+        )
+      );
+    }
   }
 
   if (sec1Children.length > 0) {

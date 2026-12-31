@@ -1296,8 +1296,8 @@ export default function Arkas2026View({ activeJenjang, onNavigate, onChanged, on
           </div>
 
           <div className="space-y-4">
-            {allAudits.map((aud) => (
-              <div key={aud.jenjang_id} className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            {allAudits.map((aud, audIdx) => (
+              <div key={`${aud.jenjang_id}-${audIdx}`} className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-mono font-bold px-2 py-0.5 bg-slate-200 text-slate-800 rounded">
@@ -1306,9 +1306,11 @@ export default function Arkas2026View({ activeJenjang, onNavigate, onChanged, on
                     <span className="text-sm font-bold text-slate-900">{aud.jenjang_nama}</span>
                   </div>
                   <div className="flex items-center gap-3 text-xs">
-                    <span className="font-mono text-slate-600">
-                      BKU: {formatRupiah(aud.metrics.saldoBku)} (Kas {formatRupiah(aud.metrics.saldoKas)} + Bank {formatRupiah(aud.metrics.saldoBank)})
-                    </span>
+                    {aud.metrics && (
+                      <span className="font-mono text-slate-600">
+                        BKU: {formatRupiah(aud.metrics.saldoBku)} (Kas {formatRupiah(aud.metrics.saldoKas)} + Bank {formatRupiah(aud.metrics.saldoBank)})
+                      </span>
+                    )}
                     <span
                       className={`px-2.5 py-0.5 rounded font-bold ${
                         aud.sehat
@@ -1321,8 +1323,12 @@ export default function Arkas2026View({ activeJenjang, onNavigate, onChanged, on
                   </div>
                 </div>
                 <div className="divide-y divide-slate-100">
-                  {aud.checks.map((chk) => (
-                    <div key={chk.kode} className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  {aud.checks.map((chk, chkIdx) => {
+                    const st = String(chk.status || '').toUpperCase();
+                    const isPass = st === 'PASS' || st === 'VALID';
+                    const isWarn = st === 'WARN' || st === 'PERINGATAN';
+                    return (
+                    <div key={`${chk.kode}-${chkIdx}`} className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div>
                         <span className="font-mono font-bold text-slate-500 mr-2">[{chk.kode}]</span>
                         <span className="font-semibold text-slate-900">{chk.judul}</span>
@@ -1330,9 +1336,9 @@ export default function Arkas2026View({ activeJenjang, onNavigate, onChanged, on
                       </div>
                       <span
                         className={`px-2 py-0.5 rounded text-[11px] font-bold shrink-0 ${
-                          chk.status === 'PASS'
+                          isPass
                             ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                            : chk.status === 'WARN'
+                            : isWarn
                               ? 'bg-amber-50 text-amber-800 border border-amber-200'
                               : 'bg-red-50 text-red-800 border border-red-200'
                         }`}
@@ -1340,7 +1346,8 @@ export default function Arkas2026View({ activeJenjang, onNavigate, onChanged, on
                         {chk.status}
                       </span>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             ))}

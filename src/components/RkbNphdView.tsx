@@ -593,11 +593,11 @@ export default function RkbNphdView({
                 <td className="border border-black px-2 py-1.5" />
                 {onRealize && <td className="border border-black px-2 py-1.5 bg-slate-50" />}
               </tr>
-              {data.items.map((item) => {
+              {data.items.map((item, idx) => {
                 const realisasi = Number(item.realisasi || 0);
                 const sisaPagu = item.sisa_pagu !== undefined ? item.sisa_pagu : Number(item.jumlah || 0) - realisasi;
                 return (
-                  <tr key={item.no} className="hover:bg-amber-50/40">
+                  <tr key={`${item.no}-${idx}`} className="hover:bg-amber-50/40">
                     <td className="border border-black px-2 py-1.5 text-center align-middle">{item.no}.</td>
                     <td className="border border-black px-2 py-1.5 align-middle">
                       <textarea

@@ -237,6 +237,7 @@ interface PengaturanProps {
   onSelectTahun?: (tahun: number) => void;
   onOpenWizard?: () => void;
   onTahunUpdated?: () => Promise<void> | void;
+  onOpenChangePassword?: () => void;
 }
 
 export function PengaturanView({
@@ -247,6 +248,7 @@ export function PengaturanView({
   onSelectTahun,
   onOpenWizard,
   onTahunUpdated,
+  onOpenChangePassword,
 }: PengaturanProps) {
   const isYayasan = user?.role === 'SUPER_ADMIN_YAYASAN';
   const canManageAdmin = isYayasan || user?.role === 'ADMIN';
@@ -500,11 +502,22 @@ export function PengaturanView({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-bold text-slate-900">Pengaturan Sistem, Pengguna & Aplikasi Desktop Windows</h1>
-        <p className="text-xs text-slate-500 mt-1">
-          Kelola hak akses pengguna (Admin, Bendahara, Kepala Madrasah, Sekretaris), penomoran otomatis, audit log, dan paket desktop Python PySide6 (.EXE).
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-slate-900">Pengaturan Sistem, Pengguna &amp; Server Lokal Windows</h1>
+          <p className="text-xs text-slate-500 mt-1">
+            Kelola keamanan kata sandi, hak akses pengguna per lembaga, tahun anggaran, penomoran otomatis, audit log, dan server lokal Windows 11.
+          </p>
+        </div>
+        {onOpenChangePassword && (
+          <button
+            type="button"
+            onClick={onOpenChangePassword}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#3B449B] hover:bg-[#2F3782] text-white text-xs font-semibold rounded-lg"
+          >
+            Ubah Kata Sandi Saya
+          </button>
+        )}
       </div>
 
       {msg && (
@@ -867,7 +880,8 @@ export function PengaturanView({
                 type="password"
                 value={newUser.password}
                 onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
-                placeholder={editUserId ? 'Kosongkan jika tetap' : ''}
+                placeholder={editUserId ? 'Min. 8 karakter (opsional)' : 'Min. 8 karakter'}
+                minLength={editUserId ? undefined : 8}
                 className="w-full px-3 py-2 text-xs border border-slate-300 rounded-lg"
                 required={!editUserId}
               />
@@ -951,7 +965,12 @@ export function PengaturanView({
                         ? 'Semua Lembaga (Yayasan)'
                         : u.jenjang_nama || u.jenjang_kode || `Lembaga #${u.jenjang_id || 1}`}
                     </td>
-                    <td className="p-2.5">{u.status}</td>
+                    <td className="p-2.5">
+                      <div>{u.status}</div>
+                      {Boolean(u.must_change_password) && (
+                        <div className="text-[10px] font-semibold text-amber-700 mt-0.5">Wajib ganti sandi</div>
+                      )}
+                    </td>
                     <td className="p-2.5 text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
                         <button

@@ -117,6 +117,8 @@ import KurikulumMapelView from './components/KurikulumMapelView';
 import ModelJadwalView from './components/ModelJadwalView';
 import JadwalMengajarView from './components/JadwalMengajarView';
 import RkbNphdView from './components/RkbNphdView';
+import BosHubView from './components/BosHubView';
+import ChangePasswordModal from './components/ChangePasswordModal';
 import {
   SuratMasukView,
   SuratKeluarView,
@@ -128,12 +130,15 @@ import {
 } from './components/SuratMenyuratViews';
 import { getUnitTerms } from './lib/unitTerms';
 
+const BOS_SECTION_NAME = 'PELAPORAN ANGGARAN BOS / LPJ BOS';
+
 interface MenuItem {
   key: MenuKey;
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   roles: UserRole[];
   section: string;
+  subSection?: string;
 }
 
 const DEFAULT_JENJANG: JenjangInfo[] = [
@@ -183,9 +188,10 @@ const MENU_ITEMS: MenuItem[] = [
   { key: 'nilai_leger', label: 'Leger & Peringkat', icon: Table2, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Penilaian & Rapor' },
   { key: 'nilai_rapor', label: 'Catatan & Cetak Rapor', icon: Award, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Penilaian & Rapor' },
 
-  { key: 'profil', label: 'Data Madrasah & Profil', icon: Building2, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Menu Data & Anggaran' },
-  { key: 'divisi_dokumen_profil', label: 'Struktur, Visi Misi & Denah', icon: Network, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Menu Data & Anggaran' },
-  { key: 'rekanan', label: 'Master Rekanan / Toko', icon: Store, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'SEKRETARIS'], section: 'Menu Data & Anggaran' },
+  { key: 'profil', label: 'Data Madrasah & Profil', icon: Building2, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Data Lembaga & Master' },
+  { key: 'divisi_dokumen_profil', label: 'Struktur, Visi Misi & Denah', icon: Network, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Data Lembaga & Master' },
+  { key: 'rekanan', label: 'Master Rekanan / Toko', icon: Store, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'SEKRETARIS'], section: 'Data Lembaga & Master' },
+  { key: 'inventaris', label: 'Inventaris & Aset (KIB)', icon: Package, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Data Lembaga & Master' },
 
   { key: 'surat_masuk', label: 'Surat Masuk', icon: Inbox, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Surat Menyurat' },
   { key: 'surat_keluar', label: 'Surat Keluar', icon: Send, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Surat Menyurat' },
@@ -194,37 +200,66 @@ const MENU_ITEMS: MenuItem[] = [
   { key: 'surat_template', label: 'Template & Kop', icon: Settings2, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Surat Menyurat' },
   { key: 'surat_agenda', label: 'Buku Agenda & Rekap', icon: BookOpen, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Surat Menyurat' },
   { key: 'surat_arsip', label: 'Arsip & Disposisi', icon: FolderKanban, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Surat Menyurat' },
-  { key: 'anggaran', label: 'Anggaran BOS / BOSP', icon: Wallet, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: 'Menu Data & Anggaran' },
-  { key: 'rkb_nphd', label: 'RKB Lampiran NPHD', icon: FileSpreadsheet, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Menu Data & Anggaran' },
-  { key: 'arkas_2026', label: 'ARKAS & RKAS', icon: ClipboardList, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Menu Data & Anggaran' },
-  { key: 'pencairan', label: 'Pencairan Dana', icon: ArrowDownCircle, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: 'Menu Data & Anggaran' },
-  { key: 'kategori', label: 'Kategori Belanja', icon: Tags, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA'], section: 'Menu Data & Anggaran' },
-  { key: 'alokasi', label: 'Alokasi Anggaran', icon: Layers, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: 'Menu Data & Anggaran' },
 
-  { key: 'penerimaan', label: 'Transaksi Penerimaan', icon: TrendingUp, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA'], section: 'Transaksi & Bukti' },
-  { key: 'pengeluaran', label: 'Transaksi Pengeluaran', icon: TrendingDown, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA'], section: 'Transaksi & Bukti' },
-  { key: 'mutasi_kas', label: 'Mutasi Kas & Bank', icon: ArrowLeftRight, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA'], section: 'Transaksi & Bukti' },
-  { key: 'kwitansi', label: 'Kwitansi', icon: Receipt, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA'], section: 'Transaksi & Bukti' },
-  { key: 'nota', label: 'Nota Pembelian', icon: FileText, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA'], section: 'Transaksi & Bukti' },
+  // ===== PELAPORAN ANGGARAN BOS / LPJ BOS (A–H) =====
+  { key: 'bos_dashboard_progres', label: 'Dashboard Progres LPJ BOS', icon: LayoutDashboard, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: BOS_SECTION_NAME, subSection: 'Ringkasan Progres LPJ' },
 
-  { key: 'bku', label: 'Buku Kas Umum', icon: BookOpen, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: 'Pembukuan & Pajak' },
-  { key: 'buku_kas', label: 'Buku Pembantu Kas', icon: Coins, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: 'Pembukuan & Pajak' },
-  { key: 'buku_bank', label: 'Buku Pembantu Bank', icon: Landmark, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: 'Pembukuan & Pajak' },
-  { key: 'buku_pajak', label: 'Buku Pembantu Pajak', icon: Percent, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: 'Pembukuan & Pajak' },
-  { key: 'rekap_belanja', label: 'Rekapitulasi Belanja', icon: PieChart, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: 'Pembukuan & Pajak' },
-  { key: 'berita_acara_kas', label: 'BA Pemeriksaan Kas', icon: ClipboardCheck, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: 'Pembukuan & Pajak' },
-  { key: 'inventaris', label: 'Inventaris & Aset (KIB)', icon: Package, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Pembukuan & Pajak' },
-  { key: 'perpajakan', label: 'Perpajakan', icon: Calculator, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA'], section: 'Pembukuan & Pajak' },
+  // A. Persiapan dan Perencanaan Anggaran
+  { key: 'bos_identitas', label: 'Identitas Program BOS & Lembaga', icon: Building2, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'A. Persiapan & Perencanaan' },
+  { key: 'bos_tahun_anggaran', label: 'Pengaturan Tahun Anggaran', icon: Calendar, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'A. Persiapan & Perencanaan' },
+  { key: 'pencairan', label: 'Sumber Dana & Penerimaan BOS', icon: ArrowDownCircle, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'A. Persiapan & Perencanaan' },
+  { key: 'anggaran', label: 'Pagu Anggaran', icon: Wallet, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'A. Persiapan & Perencanaan' },
+  { key: 'kategori', label: 'Komponen & Kategori Belanja', icon: Tags, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA'], section: BOS_SECTION_NAME, subSection: 'A. Persiapan & Perencanaan' },
+  { key: 'rkb_nphd', label: 'RKB Lampiran NPHD', icon: FileSpreadsheet, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: BOS_SECTION_NAME, subSection: 'A. Persiapan & Perencanaan' },
+  { key: 'arkas_2026', label: 'Rencana Kegiatan (ARKAS/RKAS)', icon: ClipboardList, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: BOS_SECTION_NAME, subSection: 'A. Persiapan & Perencanaan' },
+  { key: 'alokasi', label: 'Rincian Anggaran & Alokasi', icon: Layers, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'A. Persiapan & Perencanaan' },
 
-  { key: 'dokumen', label: 'Dokumen Pendukung', icon: FolderArchive, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Menu Cetak & SPJ' },
-  { key: 'lampiran_kegiatan', label: 'Lampiran Kegiatan & Rapat', icon: ClipboardList, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Menu Cetak & SPJ' },
-  { key: 'persetujuan', label: 'Persetujuan Transaksi', icon: CheckSquare, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'KEPALA_MADRASAH', 'BENDAHARA'], section: 'Menu Cetak & SPJ' },
-  { key: 'laporan_spj', label: 'Laporan SPJ', icon: FileBarChart, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Menu Cetak & SPJ' },
-  { key: 'editor_spj', label: 'Editor Naskah Word SPJ', icon: FileEdit, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Menu Cetak & SPJ' },
-  { key: 'cetak_spj', label: 'Cetak SPJ Lengkap', icon: FileCheck2, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: 'Menu Cetak & SPJ' },
+  // B. Pelaksanaan dan Realisasi Anggaran
+  { key: 'penerimaan', label: 'Input Transaksi Penerimaan', icon: TrendingUp, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA'], section: BOS_SECTION_NAME, subSection: 'B. Pelaksanaan & Realisasi' },
+  { key: 'pengeluaran', label: 'Input Transaksi Pengeluaran', icon: TrendingDown, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA'], section: BOS_SECTION_NAME, subSection: 'B. Pelaksanaan & Realisasi' },
+  { key: 'bos_daftar_trx', label: 'Daftar Transaksi', icon: ClipboardList, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'B. Pelaksanaan & Realisasi' },
+  { key: 'bos_realisasi', label: 'Realisasi Anggaran', icon: BarChart3, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'B. Pelaksanaan & Realisasi' },
+  { key: 'rekap_belanja', label: 'Rekap Penggunaan Anggaran', icon: PieChart, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'B. Pelaksanaan & Realisasi' },
+  { key: 'bos_sisa_anggaran', label: 'Monitoring Sisa Anggaran', icon: Wallet, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'B. Pelaksanaan & Realisasi' },
 
-  { key: 'backup', label: 'Backup dan Restore', icon: HardDrive, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN'], section: 'Sistem' },
-  { key: 'pengaturan', label: 'Pengaturan', icon: Settings, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Sistem' },
+  // C. Pembukuan dan Buku Kas
+  { key: 'bku', label: 'Buku Kas Umum (BKU)', icon: BookOpen, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'C. Pembukuan & Buku Kas' },
+  { key: 'buku_kas', label: 'Buku Pembantu Kas', icon: Coins, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'C. Pembukuan & Buku Kas' },
+  { key: 'buku_bank', label: 'Buku Pembantu Bank', icon: Landmark, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'C. Pembukuan & Buku Kas' },
+  { key: 'buku_pajak', label: 'Buku Pembantu Pajak', icon: Percent, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'C. Pembukuan & Buku Kas' },
+  { key: 'bos_rekap_kas', label: 'Rekap Penerimaan & Keluar', icon: BarChart3, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'C. Pembukuan & Buku Kas' },
+  { key: 'berita_acara_kas', label: 'Saldo & Penutupan Kas', icon: ClipboardCheck, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'C. Pembukuan & Buku Kas' },
+
+  // D. Bukti Transaksi dan Dokumen Pendukung
+  { key: 'kwitansi', label: 'Cetak Kwitansi', icon: Receipt, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA'], section: BOS_SECTION_NAME, subSection: 'D. Bukti & Dokumen' },
+  { key: 'nota', label: 'Cetak Nota Pembelian', icon: FileText, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA'], section: BOS_SECTION_NAME, subSection: 'D. Bukti & Dokumen' },
+  { key: 'mutasi_kas', label: 'Bukti Pembayaran & Mutasi', icon: ArrowLeftRight, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA'], section: BOS_SECTION_NAME, subSection: 'D. Bukti & Dokumen' },
+  { key: 'bos_daftar_honor', label: 'Daftar Penerima Honorarium', icon: Users, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'D. Bukti & Dokumen' },
+  { key: 'bos_daftar_belanja', label: 'Daftar Pembelian Barang/Jasa', icon: Package, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'D. Bukti & Dokumen' },
+  { key: 'lampiran_kegiatan', label: 'Lampiran Bukti Kegiatan', icon: ClipboardList, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: BOS_SECTION_NAME, subSection: 'D. Bukti & Dokumen' },
+  { key: 'dokumen', label: 'Upload & Arsip Dokumen', icon: FolderArchive, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: BOS_SECTION_NAME, subSection: 'D. Bukti & Dokumen' },
+
+  // E. Perpajakan
+  { key: 'perpajakan', label: 'Pencatatan, Hitung & Setor', icon: Calculator, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA'], section: BOS_SECTION_NAME, subSection: 'E. Perpajakan' },
+  { key: 'bos_rekap_pajak', label: 'Rekapitulasi & Arsip Pajak', icon: Percent, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'E. Perpajakan' },
+
+  // F. Verifikasi dan Rekonsiliasi
+  { key: 'persetujuan', label: 'Pemeriksaan & Persetujuan', icon: CheckSquare, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'KEPALA_MADRASAH', 'BENDAHARA'], section: BOS_SECTION_NAME, subSection: 'F. Verifikasi & Rekonsiliasi' },
+  { key: 'bos_verifikasi_lpj', label: 'Rekonsiliasi & Validasi LPJ', icon: ClipboardCheck, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'KEPALA_MADRASAH', 'BENDAHARA'], section: BOS_SECTION_NAME, subSection: 'F. Verifikasi & Rekonsiliasi' },
+
+  // G. Pencetakan Laporan LPJ BOS
+  { key: 'laporan_spj', label: 'Laporan Realisasi, BKU & Pajak', icon: FileBarChart, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: BOS_SECTION_NAME, subSection: 'G. Pencetakan Laporan LPJ' },
+  { key: 'editor_spj', label: 'Berita Acara & Naskah Word', icon: FileEdit, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: BOS_SECTION_NAME, subSection: 'G. Pencetakan Laporan LPJ' },
+  { key: 'cetak_spj', label: 'Paket Lengkap LPJ BOS (PDF)', icon: FileCheck2, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'G. Pencetakan Laporan LPJ' },
+
+  // H. Pengaturan dan Arsip LPJ
+  { key: 'bos_format_ttd', label: 'Format Laporan & Penandatangan', icon: FileSignature, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'H. Pengaturan & Arsip LPJ' },
+  { key: 'bos_arsip_tahun', label: 'Arsip LPJ per Tahun', icon: FolderArchive, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'H. Pengaturan & Arsip LPJ' },
+  { key: 'bos_riwayat_cetak', label: 'Riwayat Pencetakan LPJ', icon: History, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'H. Pengaturan & Arsip LPJ' },
+  { key: 'backup', label: 'Backup & Restore Data LPJ', icon: HardDrive, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN'], section: BOS_SECTION_NAME, subSection: 'H. Pengaturan & Arsip LPJ' },
+  { key: 'bos_kunci_tahun', label: 'Penguncian Tahun Anggaran', icon: Lock, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'KEPALA_MADRASAH'], section: BOS_SECTION_NAME, subSection: 'H. Pengaturan & Arsip LPJ' },
+
+  { key: 'pengaturan', label: 'Pengaturan Sistem & Akun', icon: Settings, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Sistem' },
   { key: 'tutorial_divisi', label: 'Panduan Tiap Divisi', icon: BookOpen, roles: ['SUPER_ADMIN_YAYASAN', 'ADMIN', 'BENDAHARA', 'KEPALA_MADRASAH', 'SEKRETARIS'], section: 'Sistem' },
 ];
 
@@ -309,6 +344,8 @@ export default function App() {
   const [quickPrintTahap, setQuickPrintTahap] = useState<ReportTahap>('TAHUNAN');
   const [quickDownloadError, setQuickDownloadError] = useState('');
   const [quickPrintPreflight, setQuickPrintPreflight] = useState<PreFlightReport | null>(null);
+  const [sidebarPreflight, setSidebarPreflight] = useState<PreFlightReport | null>(null);
+  const [changePwdOpen, setChangePwdOpen] = useState(false);
   const [sidebarMode, setSidebarMode] = useState<'AUTO' | 'BENDAHARA' | 'ADMIN' | 'ALL'>(() => {
     try {
       const saved = window.localStorage.getItem('spj_sidebar_mode');
@@ -323,15 +360,24 @@ export default function App() {
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     'Konsolidasi Yayasan': true,
     Beranda: true,
-    'Akademik & Kesiswaan': true,
-    'Keuangan Siswa (Non-BOS)': true,
-    'Penilaian & Rapor': true,
-    'Surat Menyurat': true,
-    'Menu Data & Anggaran': true,
-    'Transaksi & Bukti': true,
-    'Pembukuan & Pajak': false,
-    'Menu Cetak & SPJ': true,
+    [BOS_SECTION_NAME]: true,
+    'Data Lembaga & Master': true,
+    'Akademik & Kesiswaan': false,
+    'Keuangan Siswa (Non-BOS)': false,
+    'Penilaian & Rapor': false,
+    'Surat Menyurat': false,
     Sistem: false,
+  });
+  const [openBosSubs, setOpenBosSubs] = useState<Record<string, boolean>>({
+    'Ringkasan Progres LPJ': true,
+    'A. Persiapan & Perencanaan': true,
+    'B. Pelaksanaan & Realisasi': true,
+    'C. Pembukuan & Buku Kas': false,
+    'D. Bukti & Dokumen': false,
+    'E. Perpajakan': false,
+    'F. Verifikasi & Rekonsiliasi': false,
+    'G. Pencetakan Laporan LPJ': true,
+    'H. Pengaturan & Arsip LPJ': false,
   });
   const printIframeRef = useRef<HTMLIFrameElement | null>(null);
 
@@ -385,11 +431,14 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (user) {
+    if (user && !user.must_change_password) {
       loadJenjang();
       loadTahunList();
+      apiFetch<PreFlightReport>(withJenjang(`/api/preflight?tahun=${activeTahun}`))
+        .then(setSidebarPreflight)
+        .catch(() => setSidebarPreflight(null));
     }
-  }, [user]);
+  }, [user, activeJenjangId, activeTahun, refreshSignal]);
 
   const handleSelectJenjang = (id: number) => {
     if (!isYayasan) return;
@@ -503,16 +552,15 @@ export default function App() {
   const BENDAHARA_FOCUS_SECTIONS = new Set([
     'Konsolidasi Yayasan',
     'Beranda',
-    'Menu Data & Anggaran',
-    'Transaksi & Bukti',
-    'Pembukuan & Pajak',
-    'Menu Cetak & SPJ',
+    'Data Lembaga & Master',
+    BOS_SECTION_NAME,
     'Keuangan Siswa (Non-BOS)',
     'Sistem',
   ]);
   const ADMIN_FOCUS_SECTIONS = new Set([
     'Konsolidasi Yayasan',
     'Beranda',
+    'Data Lembaga & Master',
     'Akademik & Kesiswaan',
     'Keuangan Siswa (Non-BOS)',
     'Penilaian & Rapor',
@@ -560,13 +608,30 @@ export default function App() {
     if (menu === 'ustadz') {
       setProfilSubTab('ustadz');
       setActiveMenu('profil');
-      setOpenSections((prev) => ({ ...prev, 'Menu Data & Anggaran': true }));
+      setOpenSections((prev) => ({ ...prev, 'Data Lembaga & Master': true }));
       return;
     }
     if (menu === 'santri') {
       setProfilSubTab('siswa');
       setActiveMenu('profil');
-      setOpenSections((prev) => ({ ...prev, 'Menu Data & Anggaran': true }));
+      setOpenSections((prev) => ({ ...prev, 'Data Lembaga & Master': true }));
+      return;
+    }
+    if (menu === 'bos_identitas') {
+      setProfilSubTab('identitas');
+      setActiveMenu('profil');
+      setOpenSections((prev) => ({ ...prev, [BOS_SECTION_NAME]: true }));
+      return;
+    }
+    if (menu === 'bos_format_ttd') {
+      setProfilSubTab('kop_surat');
+      setActiveMenu('profil');
+      setOpenSections((prev) => ({ ...prev, [BOS_SECTION_NAME]: true }));
+      return;
+    }
+    if (menu === 'bos_tahun_anggaran') {
+      setActiveMenu('pengaturan');
+      setOpenSections((prev) => ({ ...prev, [BOS_SECTION_NAME]: true, Sistem: true }));
       return;
     }
     if (menu === 'sk_ustadz') {
@@ -578,6 +643,9 @@ export default function App() {
     const targetItem = effectiveMenus.find((m) => m.key === menu);
     if (targetItem) {
       setOpenSections((prev) => ({ ...prev, [targetItem.section]: true }));
+      if (targetItem.subSection) {
+        setOpenBosSubs((prev) => ({ ...prev, [targetItem.subSection!]: true }));
+      }
     }
     setActiveMenu(menu);
   };
@@ -1071,6 +1139,30 @@ export default function App() {
             onQuickPrintAll={() => setQuickPrintOpen(true)}
           />
         );
+      case 'bos_dashboard_progres':
+        return <BosHubView mode="dashboard_progres" user={user} activeJenjang={activeJenjang} activeTahun={activeTahun} tahunList={tahunList} onNavigate={navigateToMenu} onTahunUpdated={handleJenjangUpdated} />;
+      case 'bos_daftar_trx':
+        return <BosHubView mode="daftar_trx" user={user} activeJenjang={activeJenjang} activeTahun={activeTahun} tahunList={tahunList} onNavigate={navigateToMenu} onTahunUpdated={handleJenjangUpdated} />;
+      case 'bos_realisasi':
+        return <BosHubView mode="realisasi" user={user} activeJenjang={activeJenjang} activeTahun={activeTahun} tahunList={tahunList} onNavigate={navigateToMenu} onTahunUpdated={handleJenjangUpdated} />;
+      case 'bos_sisa_anggaran':
+        return <BosHubView mode="sisa" user={user} activeJenjang={activeJenjang} activeTahun={activeTahun} tahunList={tahunList} onNavigate={navigateToMenu} onTahunUpdated={handleJenjangUpdated} />;
+      case 'bos_rekap_kas':
+        return <BosHubView mode="rekap_kas" user={user} activeJenjang={activeJenjang} activeTahun={activeTahun} tahunList={tahunList} onNavigate={navigateToMenu} onTahunUpdated={handleJenjangUpdated} />;
+      case 'bos_daftar_honor':
+        return <BosHubView mode="honor" user={user} activeJenjang={activeJenjang} activeTahun={activeTahun} tahunList={tahunList} onNavigate={navigateToMenu} onTahunUpdated={handleJenjangUpdated} />;
+      case 'bos_daftar_belanja':
+        return <BosHubView mode="pembelian" user={user} activeJenjang={activeJenjang} activeTahun={activeTahun} tahunList={tahunList} onNavigate={navigateToMenu} onTahunUpdated={handleJenjangUpdated} />;
+      case 'bos_rekap_pajak':
+        return <BosHubView mode="rekap_pajak" user={user} activeJenjang={activeJenjang} activeTahun={activeTahun} tahunList={tahunList} onNavigate={navigateToMenu} onTahunUpdated={handleJenjangUpdated} />;
+      case 'bos_verifikasi_lpj':
+        return <BosHubView mode="verifikasi" user={user} activeJenjang={activeJenjang} activeTahun={activeTahun} tahunList={tahunList} onNavigate={navigateToMenu} onTahunUpdated={handleJenjangUpdated} />;
+      case 'bos_arsip_tahun':
+        return <BosHubView mode="arsip" user={user} activeJenjang={activeJenjang} activeTahun={activeTahun} tahunList={tahunList} onNavigate={navigateToMenu} onTahunUpdated={handleJenjangUpdated} />;
+      case 'bos_riwayat_cetak':
+        return <BosHubView mode="riwayat_cetak" user={user} activeJenjang={activeJenjang} activeTahun={activeTahun} tahunList={tahunList} onNavigate={navigateToMenu} onTahunUpdated={handleJenjangUpdated} />;
+      case 'bos_kunci_tahun':
+        return <BosHubView mode="kunci_tahun" user={user} activeJenjang={activeJenjang} activeTahun={activeTahun} tahunList={tahunList} onNavigate={navigateToMenu} onTahunUpdated={handleJenjangUpdated} />;
       case 'backup':
         return <BackupRestoreView user={user} onRestored={handleJenjangUpdated} />;
       case 'pengaturan':
@@ -1082,6 +1174,7 @@ export default function App() {
             activeTahun={activeTahun}
             onSelectTahun={handleSelectTahun}
             onOpenWizard={() => setWizardTahunOpen(true)}
+            onOpenChangePassword={() => setChangePwdOpen(true)}
             onTahunUpdated={async () => {
               await loadTahunList();
               bumpRefresh();
@@ -1133,7 +1226,7 @@ export default function App() {
 
       {/* Classic Indigo Sidebar (Inspired by Reference Layout) */}
       <aside
-        className={`no-print fixed inset-y-0 left-0 z-40 w-[268px] bg-[#3B449B] text-white flex flex-col border-r border-[#2E3680] transition-transform duration-150 lg:static lg:translate-x-0 shrink-0 ${
+        className={`no-print fixed inset-y-0 left-0 z-40 w-[268px] bg-[#3B449B] text-white flex flex-col border-r border-[#2E3680] transition-transform duration-150 lg:sticky lg:top-0 lg:h-screen lg:overflow-hidden lg:translate-x-0 shrink-0 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
@@ -1228,7 +1321,7 @@ export default function App() {
         </div>
 
         {/* Hierarchical Tree / Accordion Navigation */}
-        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-2.5">
+        <nav className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-2.5">
           {sections.map((sec) => {
             const items = visibleSidebarMenus.filter((m) => m.section === sec);
             const hasActiveChild = items.some((m) => m.key === currentItem.key);
@@ -1260,25 +1353,50 @@ export default function App() {
               );
             }
 
+            const isBosSection = sec === BOS_SECTION_NAME;
+            const bosSubGroups = isBosSection
+              ? Array.from(new Set(items.map((m) => m.subSection || 'Lainnya')))
+              : [];
+            const spjPass = sidebarPreflight?.summary?.spjPassCount ?? 0;
+            const spjTotal = sidebarPreflight?.summary?.spjTotalCount ?? 0;
+            const spjPct = spjTotal > 0 ? Math.round((spjPass / spjTotal) * 100) : 0;
+            const lpjBadge =
+              isBosSection && sidebarPreflight
+                ? sidebarPreflight.summary?.spjReady
+                  ? { label: 'Lengkap', cls: 'bg-emerald-500/25 text-emerald-100 border-emerald-300/40' }
+                  : spjPct >= 60
+                    ? { label: 'Perlu Cek', cls: 'bg-amber-500/25 text-amber-100 border-amber-300/40' }
+                    : { label: 'Belum', cls: 'bg-rose-500/25 text-rose-100 border-rose-300/40' }
+                : null;
+
             return (
-              <div key={sec} className="space-y-1">
+              <div key={sec} className={`space-y-1 ${isBosSection ? 'rounded-md bg-[#2F3787]/60 border border-indigo-300/25 p-1.5' : ''}`}>
                 <button
                   type="button"
                   onClick={() => toggleSection(sec)}
-                  className="w-full flex items-center justify-between px-2 py-1.5 text-xs font-semibold text-indigo-100 hover:text-white rounded hover:bg-[#313987] transition-colors"
+                  className="w-full flex items-center justify-between gap-1.5 px-2 py-1.5 text-xs font-semibold text-indigo-100 hover:text-white rounded hover:bg-[#313987] transition-colors"
                 >
-                  <span className="flex items-center gap-2 truncate">
-                    <span className="w-1.5 h-1.5 rounded-full bg-indigo-200 shrink-0" />
-                    <span className="truncate">{getSectionDisplayLabel(sec, activeJenjang?.kode)} :</span>
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${isBosSection ? 'bg-amber-300' : 'bg-indigo-200'}`} />
+                    <span className={isBosSection ? 'text-left leading-tight text-[11px] font-bold tracking-tight' : 'truncate'}>
+                      {getSectionDisplayLabel(sec, activeJenjang?.kode)}{isBosSection ? '' : ' :'}
+                    </span>
                   </span>
-                  {isOpen ? (
-                    <ChevronDown className="w-3.5 h-3.5 text-indigo-200 shrink-0" />
-                  ) : (
-                    <ChevronRight className="w-3.5 h-3.5 text-indigo-200 shrink-0" />
-                  )}
+                  <span className="flex items-center gap-1 shrink-0">
+                    {lpjBadge && (
+                      <span className={`px-1.5 py-0.5 text-[9px] font-bold rounded border ${lpjBadge.cls}`}>
+                        {lpjBadge.label}
+                      </span>
+                    )}
+                    {isOpen ? (
+                      <ChevronDown className="w-3.5 h-3.5 text-indigo-200 shrink-0" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5 text-indigo-200 shrink-0" />
+                    )}
+                  </span>
                 </button>
 
-                {isOpen && (
+                {isOpen && !isBosSection && (
                   <div className="pl-3 space-y-0.5">
                     {items.map((item) => {
                       const Icon = item.icon;
@@ -1301,6 +1419,58 @@ export default function App() {
                           <Icon className="w-3.5 h-3.5 shrink-0" />
                           <span className="truncate">{getMenuDisplayLabel(item, activeJenjang?.kode)}</span>
                         </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {isOpen && isBosSection && (
+                  <div className="pl-1 space-y-1 pt-0.5">
+                    {bosSubGroups.map((sub) => {
+                      const subItems = items.filter((m) => (m.subSection || 'Lainnya') === sub);
+                      const subHasActive = subItems.some((m) => m.key === currentItem.key);
+                      const subOpen = openBosSubs[sub] || subHasActive;
+                      return (
+                        <div key={sub} className="space-y-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setOpenBosSubs((prev) => ({ ...prev, [sub]: !prev[sub] }))}
+                            className="w-full flex items-center justify-between gap-1 px-2 py-1 text-[11px] font-semibold text-indigo-100 hover:text-white rounded hover:bg-[#252C6C] text-left"
+                          >
+                            <span className="truncate">{sub}</span>
+                            {subOpen ? (
+                              <ChevronDown className="w-3 h-3 text-indigo-200 shrink-0" />
+                            ) : (
+                              <ChevronRight className="w-3 h-3 text-indigo-200 shrink-0" />
+                            )}
+                          </button>
+                          {subOpen && (
+                            <div className="pl-2 space-y-0.5">
+                              {subItems.map((item) => {
+                                const Icon = item.icon;
+                                const active = currentItem.key === item.key;
+                                return (
+                                  <button
+                                    key={item.key}
+                                    type="button"
+                                    onClick={() => {
+                                      navigateToMenu(item.key);
+                                      setMobileMenuOpen(false);
+                                    }}
+                                    className={`w-full flex items-center gap-2 px-2 py-1.5 text-[11px] rounded transition-colors text-left ${
+                                      active
+                                        ? 'bg-[#212866] text-white font-semibold border border-white/90 shadow-xs'
+                                        : 'text-indigo-100/90 hover:bg-[#313987] hover:text-white border border-transparent font-medium'
+                                    }`}
+                                  >
+                                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                                    <span className="truncate">{getMenuDisplayLabel(item, activeJenjang?.kode)}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
@@ -1344,8 +1514,8 @@ export default function App() {
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0 max-w-full overflow-x-hidden">
         {/* Top Banner Header matching Reference Layout */}
-        <header className="bg-white border-b-2 border-[#3B449B]/25 px-5 py-3 flex flex-wrap items-center justify-between gap-4 no-print">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="bg-white border-b-2 border-[#3B449B]/25 px-3 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3 sm:gap-4 no-print">
+          <div className="flex items-center gap-3 min-w-0 max-w-full">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
@@ -1366,7 +1536,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 max-w-full">
             <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-300 rounded px-2.5 py-1.5">
               <Calendar className="w-3.5 h-3.5 text-[#3B449B] shrink-0" />
               <select
@@ -1377,7 +1547,7 @@ export default function App() {
               >
                 {tahunList.map((t) => (
                   <option key={t.id} value={t.tahun}>
-                    TA {t.tahun_ajaran} ({t.tahun})
+                    TA {t.tahun_ajaran} ({t.tahun}){t.status === 'TUTUP' ? ' [Terkunci]' : ''}
                   </option>
                 ))}
               </select>
@@ -1561,6 +1731,18 @@ export default function App() {
           bumpRefresh();
         }}
       />
+      {(user.must_change_password || changePwdOpen) && (
+        <ChangePasswordModal
+          user={user}
+          forced={Boolean(user.must_change_password)}
+          onSuccess={(updatedUser) => {
+            setUser(updatedUser);
+            setChangePwdOpen(false);
+            bumpRefresh();
+          }}
+          onLogout={handleLogout}
+        />
+      )}
     </div>
   );
 }

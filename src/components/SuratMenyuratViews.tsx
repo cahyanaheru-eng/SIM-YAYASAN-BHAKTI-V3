@@ -2690,7 +2690,7 @@ export function SuratSkView({ user, activeJenjang, defaultTab = 'pengangkatan', 
                                 </thead>
                                 <tbody className="divide-y divide-slate-200 bg-white">
                                   {lampiranSiswa.map((s, idx) => (
-                                    <tr key={s.siswa_id || idx}>
+                                    <tr key={`${s.siswa_id || 'siswa'}-${idx}`}>
                                       <td className="py-1 px-2 text-center text-slate-500">{idx + 1}</td>
                                       <td className="py-1 px-2 font-medium text-slate-900">{s.nama}</td>
                                       <td className="py-1 px-2 font-mono">{[s.nis, s.nisn].filter(Boolean).join(' / ') || '-'}</td>

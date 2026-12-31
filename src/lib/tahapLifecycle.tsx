@@ -9,7 +9,7 @@ import {
   Unlock,
   X,
 } from 'lucide-react';
-import { apiFetch, downloadAuthFile, getApiTahun, withJenjang } from './api';
+import { apiFetch, downloadAuthFile, getApiTahun, getAuthToken, withJenjang } from './api';
 import { formatRupiah } from './format';
 import { ProtectedPdfFrame } from '../components/ProtectedMedia';
 import type { TahapLifecycleStatus } from '../types';
@@ -82,6 +82,11 @@ export function useTahapStatus(extraDep?: unknown) {
   const [loading, setLoading] = useState(true);
 
   const reload = useCallback(async () => {
+    if (!getAuthToken()) {
+      setStatus(null);
+      setLoading(false);
+      return;
+    }
     try {
       const data = await fetchTahapStatus();
       setStatus(data);

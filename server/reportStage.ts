@@ -49,6 +49,18 @@ export function isTahap2PencairanRow(row: any, tahun: number): boolean {
   return false;
 }
 
+export function matchesPencairanStage(row: any, stage: ReportStageInfo): boolean {
+  if (!row) return false;
+  if (stage.tahap === 'TAHUNAN') return true;
+  if (stage.tahap === 'TAHAP_2') return isTahap2PencairanRow(row, stage.tahun);
+  // TAHAP_1: everything that is NOT Tahap II (explicit Tahap I or Jan-Jun date without Tahap II label)
+  if (String(row.status || '').toUpperCase() !== 'DITERIMA') return false;
+  const tahapRaw = String(row.tahap || '').trim();
+  const isExplicitTahap3 = /(?:^|[\s_/-])(?:tahap|thp)?\s*(?:3|iii)(?:\b|$)/i.test(tahapRaw);
+  if (isExplicitTahap3) return false;
+  return !isTahap2PencairanRow(row, stage.tahun);
+}
+
 export interface ReportStageInfo {
   tahap: ReportTahap;
   tahun: number;

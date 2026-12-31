@@ -32,10 +32,17 @@ export interface ActorContext {
   role: UserRole;
   jenjang_id: number | null;
   allowed_jenjang_ids: number[];
+  must_change_password?: boolean;
 }
 
 // Ephemeral fallback ensures no hardcoded fallback secret in source control;
 // set SESSION_SECRET env var in production for persistent tokens across restarts.
+const HAS_ENV_SESSION_SECRET = Boolean((process.env.SESSION_SECRET || '').trim());
+if (!HAS_ENV_SESSION_SECRET && process.env.NODE_ENV === 'production') {
+  console.warn(
+    '[security] SESSION_SECRET belum diatur di environment. Token sesi akan direset setiap server restart. Atur SESSION_SECRET permanen (minimal 32 karakter acak) di file .env.'
+  );
+}
 const SESSION_SECRET =
   (process.env.SESSION_SECRET || '').trim() ||
   crypto.randomBytes(32).toString('hex');
@@ -187,7 +194,9 @@ export function getAuthenticatedActor(req: express.Request): ActorContext | null
 
   const user = db
     .prepare(
-      `SELECT id, nama, username, role, jenjang_id, allowed_jenjang_ids, COALESCE(token_version, 1) as token_version
+      `SELECT id, nama, username, role, jenjang_id, allowed_jenjang_ids,
+              COALESCE(token_version, 1) as token_version,
+              COALESCE(must_change_password, 0) as must_change_password
        FROM pengguna
        WHERE id = ? AND status = 'AKTIF'`
     )
@@ -200,6 +209,7 @@ export function getAuthenticatedActor(req: express.Request): ActorContext | null
         jenjang_id: number | null;
         allowed_jenjang_ids: string;
         token_version: number;
+        must_change_password: number;
       }
     | undefined;
 
@@ -221,13 +231,25 @@ export function getAuthenticatedActor(req: express.Request): ActorContext | null
     role: user.role,
     jenjang_id: primaryJenjangId,
     allowed_jenjang_ids: allowed,
+    must_change_password: Boolean(user.must_change_password),
   };
 }
 
-export function requireAuth(req: express.Request, res: express.Response): ActorContext | null {
+export function requireAuth(
+  req: express.Request,
+  res: express.Response,
+  options?: { allowPasswordChangeRequired?: boolean }
+): ActorContext | null {
   const actor = getAuthenticatedActor(req);
   if (!actor) {
     res.status(401).json({ error: 'Sesi login tidak valid atau telah berakhir. Silakan masuk kembali.' });
+    return null;
+  }
+  if (actor.must_change_password && !options?.allowPasswordChangeRequired) {
+    res.status(403).json({
+      error: 'Demi keamanan, Anda wajib mengganti kata sandi terlebih dahulu sebelum menggunakan fitur ini.',
+      code: 'PASSWORD_CHANGE_REQUIRED',
+    });
     return null;
   }
   return actor;
@@ -319,7 +341,19 @@ export function assertRecordJenjang(
   return true;
 }
 
+export function isBlockedStoragePath(relPath: string): boolean {
+  const normalized = String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+  if (!normalized || normalized.includes('\0') || normalized.split('/').includes('..')) return true;
+  if (normalized === 'backups' || normalized.startsWith('backups/') || normalized.includes('/backups/')) return true;
+  if (/(^|\/)_tmp_/.test(normalized)) return true;
+  if (/\.(db|db-wal|db-shm|sqlite|sqlite3|zip|env|sh|bat|cmd|ps1|exe|dll|js|mjs|cjs|ts|html|htm|svg)$/i.test(normalized)) {
+    return true;
+  }
+  return false;
+}
+
 export function canActorAccessStoragePath(db: Database.Database, actor: ActorContext, relPath: string): boolean {
+  if (isBlockedStoragePath(relPath)) return false;
   if (actor.role === 'SUPER_ADMIN_YAYASAN') return true;
 
   const normalized = relPath.replace(/\\/g, '/').replace(/^\/+/, '');

@@ -510,7 +510,7 @@ export function BukuKasView({
                 </tr>
               ) : (
                 rows.map((r, idx) => (
-                  <tr key={r.id || idx} className="hover:bg-slate-50">
+                  <tr key={`${r.id ?? 'row'}-${r.tanggal || ''}-${r.nomor_bukti || ''}-${idx}`} className="hover:bg-slate-50">
                     <td className="px-4 py-2.5 font-mono text-xs text-slate-500">{idx + 1}</td>
                     <td className="px-4 py-2.5 font-mono text-xs whitespace-nowrap">{formatTanggalID(r.tanggal)}</td>
                     <td className="px-4 py-2.5 font-mono text-xs font-medium text-slate-800 whitespace-nowrap">

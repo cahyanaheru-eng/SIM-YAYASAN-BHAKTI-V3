@@ -389,6 +389,66 @@ export function getTahunFromReq(req: { query?: any; headers?: any; body?: any })
   return getDefaultTahun();
 }
 
+export function isTahunAnggaranLocked(db: Database.Database, tahun: number): boolean {
+  try {
+    const row = db
+      .prepare('SELECT status FROM tahun_anggaran WHERE tahun = ? LIMIT 1')
+      .get(Number(tahun)) as { status?: string } | undefined;
+    const st = String(row?.status || '').toUpperCase();
+    return st === 'TUTUP' || st === 'TERKUNCI';
+  } catch {
+    return false;
+  }
+}
+
+export function assertTahunAnggaranUnlocked(
+  db: Database.Database,
+  tahun: number,
+  res: { status: (code: number) => { json: (body: any) => any } },
+  actionLabel = 'perubahan data keuangan'
+): boolean {
+  if (isTahunAnggaranLocked(db, tahun)) {
+    res.status(409).json({
+      error: `Tahun anggaran ${tahun} sudah dikunci/ditutup sehingga ${actionLabel} tidak dapat dilakukan. Hubungi Super Admin Yayasan bila perlu membuka kunci tahun anggaran.`,
+      code: 'TAHUN_TERKUNCI',
+    });
+    return false;
+  }
+  return true;
+}
+
+export function logPrintEvent(
+  db: Database.Database,
+  entry: {
+    jenjangId: number;
+    tahun: number;
+    tahap?: string;
+    jenisLaporan: string;
+    format?: string;
+    namaFile?: string;
+    actorId?: number | null;
+    actorNama?: string;
+  }
+) {
+  try {
+    db.prepare(
+      `INSERT INTO print_log (jenjang_id, tahun, tahap, jenis_laporan, format, nama_file, dicetak_oleh, dicetak_oleh_nama)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      Number(entry.jenjangId || 1),
+      Number(entry.tahun || 2026),
+      String(entry.tahap || 'TAHUNAN'),
+      String(entry.jenisLaporan || 'LAPORAN_SPJ'),
+      String(entry.format || 'PDF').toUpperCase(),
+      String(entry.namaFile || ''),
+      entry.actorId ?? null,
+      String(entry.actorNama || '')
+    );
+  } catch {
+    // non-fatal audit write
+  }
+}
+
 function ensureExtendedTables(db: Database.Database) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS ustadz (
@@ -3457,6 +3517,12 @@ function ensureMultiLembagaSchemaAndSeed(db: Database.Database) {
   if (!refreshedUserCols.has('token_version')) {
     db.exec('ALTER TABLE pengguna ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1');
   }
+  if (!refreshedUserCols.has('must_change_password')) {
+    db.exec('ALTER TABLE pengguna ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!refreshedUserCols.has('password_changed_at')) {
+    db.exec('ALTER TABLE pengguna ADD COLUMN password_changed_at TEXT');
+  }
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS revoked_tokens (
@@ -3465,6 +3531,20 @@ function ensureMultiLembagaSchemaAndSeed(db: Database.Database) {
       revoked_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
     );
     CREATE INDEX IF NOT EXISTS idx_revoked_tokens_exp ON revoked_tokens(expires_at);
+
+    CREATE TABLE IF NOT EXISTS print_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      jenjang_id INTEGER NOT NULL DEFAULT 1 REFERENCES jenjang(id),
+      tahun INTEGER NOT NULL DEFAULT 2026,
+      tahap TEXT NOT NULL DEFAULT 'TAHUNAN',
+      jenis_laporan TEXT NOT NULL,
+      format TEXT NOT NULL DEFAULT 'PDF',
+      nama_file TEXT DEFAULT '',
+      dicetak_oleh INTEGER REFERENCES pengguna(id) ON DELETE SET NULL,
+      dicetak_oleh_nama TEXT DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_print_log_unit_year ON print_log(jenjang_id, tahun, created_at);
   `);
 
   const trxCols = new Set(
@@ -3787,6 +3867,11 @@ function ensureCentralPeopleRegistrySchema(db: Database.Database) {
       name: 'idx_uniq_siswa_unit_tahun_nisn',
       checkSql: `SELECT jenjang_id, tahun, nisn, COUNT(*) AS c FROM siswa WHERE LENGTH(TRIM(COALESCE(nisn, ''))) >= 8 GROUP BY jenjang_id, tahun, nisn HAVING c > 1 LIMIT 1`,
       createSql: `CREATE UNIQUE INDEX IF NOT EXISTS idx_uniq_siswa_unit_tahun_nisn ON siswa(jenjang_id, tahun, nisn) WHERE LENGTH(TRIM(COALESCE(nisn, ''))) >= 8`,
+    },
+    {
+      name: 'idx_uniq_orang_induk_nik',
+      checkSql: `SELECT TRIM(nik) AS n, COUNT(*) AS c FROM orang_induk WHERE LENGTH(TRIM(COALESCE(nik, ''))) >= 10 GROUP BY TRIM(nik) HAVING c > 1 LIMIT 1`,
+      createSql: `CREATE UNIQUE INDEX IF NOT EXISTS idx_uniq_orang_induk_nik ON orang_induk(TRIM(nik)) WHERE LENGTH(TRIM(COALESCE(nik, ''))) >= 10`,
     },
   ];
   for (const idx of safeUniqueIndexes) {

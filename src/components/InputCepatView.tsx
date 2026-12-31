@@ -9,6 +9,7 @@ import {
   GraduationCap,
   History,
   Loader2,
+  Printer,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -2765,7 +2766,55 @@ export default function InputCepatView({
                 </>
               )}
             </div>
-            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                disabled={!riwayatModal.ustadz}
+                onClick={() => {
+                  const u = riwayatModal.ustadz;
+                  if (!u) return;
+                  const esc = (v: unknown) =>
+                    String(v ?? '-')
+                      .replace(/&/g, '&amp;')
+                      .replace(/</g, '&lt;')
+                      .replace(/>/g, '&gt;')
+                      .replace(/"/g, '&quot;')
+                      .replace(/'/g, '&#39;');
+                  const rowsHtml = (riwayatModal.riwayat || [])
+                    .map(
+                      (r: any) =>
+                        `<tr><td>${esc(r.tahun)}</td><td>${esc(r.jenjang_nama)}</td><td>${esc(r.jabatan)}</td><td style="text-align:right">${esc(formatRupiah(Number(r.honor_bulanan || 0)))}</td><td>${r.status_aktif ? 'Aktif' : 'Nonaktif'}</td></tr>`
+                    )
+                    .join('');
+                  const lintasHtml = (riwayatModal.penempatan || [])
+                    .map((pl: any) => `<li>${esc(pl.jenjang_nama)} — ${esc(pl.jabatan_atau_kelas || pl.peran_kategori)} (${esc(pl.status_keanggotaan)})</li>`)
+                    .join('');
+                  const html = `<!doctype html><html lang="id"><head><meta charset="utf-8"/><title>Biodata ${esc(u.nama)}</title><style>body{font-family:Arial,sans-serif;font-size:12px;color:#0f172a;padding:28px;line-height:1.45}h1{font-size:16px;margin:0}h2{font-size:12px;margin:18px 0 6px;border-bottom:1px solid #cbd5e1;padding-bottom:3px;text-transform:uppercase}.sub{color:#475569;font-size:11px;margin-top:2px}table{width:100%;border-collapse:collapse;margin-top:6px}td,th{border:1px solid #cbd5e1;padding:6px 8px;text-align:left;vertical-align:top}th{background:#f1f5f9}.meta td:first-child{width:200px;font-weight:bold;background:#f8fafc}</style></head><body><h1>BIODATA PENDIDIK / ${esc(terms.pendidik.toUpperCase())}</h1><div class="sub">${esc(activeJenjang.nama)} · Dicetak ${esc(new Date().toLocaleDateString('id-ID'))}</div><h2>Identitas Utama</h2><table class="meta"><tr><td>Nomor Induk Guru (NIG)</td><td>${esc(u.nomor_induk_guru)}</td></tr><tr><td>Nama Lengkap</td><td>${esc(u.nama)}</td></tr><tr><td>NIK</td><td>${esc(u.nik)}</td></tr><tr><td>NUPTK</td><td>${esc(u.nuptk)}</td></tr><tr><td>Jabatan / Mapel Diampu</td><td>${esc(u.jabatan)}${u.mapel_diampu ? ' / ' + esc(u.mapel_diampu) : ''}</td></tr><tr><td>Honor Bulanan</td><td>${esc(formatRupiah(Number(u.honor_bulanan || 0)))}</td></tr><tr><td>Status NPWP / NPWP</td><td>${esc(u.status_npwp)}${u.npwp ? ' · ' + esc(u.npwp) : ''}</td></tr><tr><td>Rekening Bank</td><td>${esc(u.nama_bank)} ${esc(u.no_rekening)}</td></tr><tr><td>Status Keaktifan</td><td>${u.aktif ? 'Aktif' : 'Nonaktif'}</td></tr></table>${lintasHtml ? `<h2>Penempatan Lintas Lembaga</h2><ul>${lintasHtml}</ul>` : ''}<h2>Riwayat Perubahan & Penugasan</h2><table><thead><tr><th>Tahun</th><th>Lembaga</th><th>Jabatan</th><th style="text-align:right">Honor</th><th>Status</th></tr></thead><tbody>${rowsHtml || '<tr><td colspan="5" style="text-align:center">Belum ada riwayat tercatat</td></tr>'}</tbody></table></body></html>`;
+                  const iframe = document.createElement('iframe');
+                  iframe.style.position = 'fixed';
+                  iframe.style.right = '0';
+                  iframe.style.bottom = '0';
+                  iframe.style.width = '0';
+                  iframe.style.height = '0';
+                  iframe.style.border = '0';
+                  document.body.appendChild(iframe);
+                  const doc = iframe.contentWindow?.document;
+                  if (doc) {
+                    doc.open();
+                    doc.write(html);
+                    doc.close();
+                    iframe.contentWindow?.focus();
+                    setTimeout(() => {
+                      iframe.contentWindow?.print();
+                      setTimeout(() => iframe.remove(), 1500);
+                    }, 200);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#3B449B] hover:bg-[#2F3782] rounded-lg disabled:opacity-50"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Cetak Biodata
+              </button>
               <button
                 type="button"
                 onClick={() => setRiwayatModal({ open: false, loading: false, ustadz: null, riwayat: [], penempatan: [] })}

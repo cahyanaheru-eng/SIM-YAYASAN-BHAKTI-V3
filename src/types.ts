@@ -10,6 +10,7 @@ export interface AuthUser {
   allowed_jenjang_ids?: number[];
   jenjang_kode?: string | null;
   jenjang_nama?: string | null;
+  must_change_password?: boolean;
   token?: string;
 }
 
@@ -1499,7 +1500,22 @@ export type MenuKey =
   | 'surat_keterangan'
   | 'surat_template'
   | 'surat_agenda'
-  | 'surat_arsip';
+  | 'surat_arsip'
+  | 'bos_dashboard_progres'
+  | 'bos_identitas'
+  | 'bos_tahun_anggaran'
+  | 'bos_daftar_trx'
+  | 'bos_realisasi'
+  | 'bos_sisa_anggaran'
+  | 'bos_rekap_kas'
+  | 'bos_daftar_honor'
+  | 'bos_daftar_belanja'
+  | 'bos_rekap_pajak'
+  | 'bos_verifikasi_lpj'
+  | 'bos_format_ttd'
+  | 'bos_arsip_tahun'
+  | 'bos_riwayat_cetak'
+  | 'bos_kunci_tahun';
 
 export type DivisiDokumenBagian = 'all' | 'struktur' | 'visimisi' | 'denah';
 

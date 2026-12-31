@@ -20,6 +20,7 @@ import { drawUploadedKopPdf, makeUploadedKopWordNode } from './kopHelper.ts';
 import {
   getTahapInfo,
   isMadinUlaOrWustha,
+  matchesPencairanStage,
   normalizeReportTahap,
   shouldZeroPriorStage,
   type ReportTahap,
@@ -261,7 +262,7 @@ export function buildLpjMasterData(
   const allPencairans = db
     .prepare("SELECT * FROM pencairan_dana WHERE status = 'DITERIMA' AND jenjang_id = ? AND tahun = ? ORDER BY tanggal_pencairan ASC, id ASC")
     .all(jenjangId, tahun) as any[];
-  const pencairans = allPencairans.filter((p) => stage.matchesDate(p.tanggal_pencairan));
+  const pencairans = allPencairans.filter((p) => matchesPencairanStage(p, stage));
   const alokasis = db
     .prepare(
       `SELECT a.*, k.kode_kategori, k.nama_kategori
@@ -1875,23 +1876,32 @@ export function buildLpjWordSections(
       ['Jabatan', `: Kepala/Pengelola ${data.namaMadrasah}`],
       ['Alamat', `: Desa ${data.desa || '-'}, Kecamatan ${data.kecamatan || '-'}, Kabupaten ${data.kabupaten || '-'}`],
     ];
+    const saldoAwalPernyataan = data.tahap === 'TAHAP_2' && data.saldoAwalTahap > 0 ? data.saldoAwalTahap : 0;
+    const totalDanaTersedia = saldoAwalPernyataan + data.totalDiterima;
+    const sisaSaldoAkhir = totalDanaTersedia - data.jumlahTotal;
     const rincianRinc: Array<[string, string, string]> = [
-      ...(data.tahap === 'TAHAP_2' && data.saldoAwalTahap > 0
-        ? ([['Saldo Lanjutan dari Tahap I', 'Rp.', fmtRpComma(data.saldoAwalTahap)]] as Array<[string, string, string]>)
+      ...(saldoAwalPernyataan > 0
+        ? ([['Saldo Lanjutan dari Tahap I', 'Rp.', fmtRpComma(saldoAwalPernyataan)]] as Array<[string, string, string]>)
         : []),
       ...(data.isPkbm
         ? ([
-            ['Penerimaan Dana BOP Kesetaraan', 'Rp.', fmtRpComma(data.totalDiterima)],
+            [`Penerimaan Dana BOP Kesetaraan (${data.tahapLabel})`, 'Rp.', fmtRpComma(data.totalDiterima)],
+            ...(saldoAwalPernyataan > 0 ? [['Jumlah Dana Tersedia', 'Rp.', fmtRpComma(totalDanaTersedia)]] : []),
             ['Penggunaan Dana BOP Kesetaraan', '', ''],
             ['a. Operasional Pembelajaran Warga Belajar', 'Rp', fmtRpComma(data.bantuanSantri)],
             ['b. Honorarium Tutor Non-ASN', 'Rp', fmtRpComma(data.bantuanGuru)],
+            ['Jumlah Penggunaan Periode Ini', 'Rp.', fmtRpComma(data.jumlahTotal)],
+            ['Sisa Saldo Akhir Periode', 'Rp.', fmtRpComma(sisaSaldoAkhir)],
             ['(Bukti penggunaan terlampir)', '', ''],
           ] as Array<[string, string, string]>)
         : ([
-            ['Penerimaan Dana BPPDGS', 'Rp.', fmtRpComma(data.totalDiterima)],
+            [`Penerimaan Dana BPPDGS (${data.tahapLabel})`, 'Rp.', fmtRpComma(data.totalDiterima)],
+            ...(saldoAwalPernyataan > 0 ? [['Jumlah Dana Tersedia', 'Rp.', fmtRpComma(totalDanaTersedia)]] : []),
             ['Penggunaan Dana BPPDGS', '', ''],
             ['a. Bantuan Santri', 'Rp', fmtRpComma(data.bantuanSantri)],
             ['b. Bantuan Guru', 'Rp', fmtRpComma(data.bantuanGuru)],
+            ['Jumlah Penggunaan Periode Ini', 'Rp.', fmtRpComma(data.jumlahTotal)],
+            ['Sisa Saldo Akhir Periode', 'Rp.', fmtRpComma(sisaSaldoAkhir)],
             ['(Bukti penggunaan terlampir)', '', ''],
           ] as Array<[string, string, string]>)),
     ];
